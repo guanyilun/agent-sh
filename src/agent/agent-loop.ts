@@ -8,7 +8,7 @@ import type { AgentRunInput, AgentRunOptions, AgentRunResult, AgentSnapshot, Age
 export type { AgentRunInput, AgentRunOptions, AgentRunResult, AgentSnapshot, AgentRunMessage, AgentRunUsage, AgentToolDispatchInput, AgentToolDispatcher } from "./run-contract.js";
 import type { EventBus, BusEvents } from "../core/event-bus.js";
 import type { Model, ModelEndpoint } from "./host-types.js";
-import { llmErrorStatus, type LlmClient } from "./llm-client.js";
+import { isProxyError, llmErrorStatus, type LlmClient } from "./llm-client.js";
 import type { HandlerFunctions } from "../utils/handler-registry.js";
 import { setMaxListeners } from "node:events";
 import { setTimeout as waitForRetry } from "node:timers/promises";
@@ -712,7 +712,7 @@ export class AgentLoop implements AgentBackend {
     // "Our servers are currently overloaded" (codex, 2026-11-25: 8 of 20 retries the workflows did themselves)
     if (e.message.toLowerCase().includes("overloaded")) return true;
     const proxyError = e as Error & { type?: string; error?: { retryable?: unknown } };
-    if (proxyError.type === "codex_proxy_error" && llmErrorStatus(e) !== undefined
+    if (isProxyError(e) && llmErrorStatus(e) !== undefined
         && typeof proxyError.error?.retryable === "boolean") {
       return proxyError.error.retryable;
     }
@@ -748,7 +748,7 @@ export class AgentLoop implements AgentBackend {
   /** Extract retry delay from error headers or use exponential backoff. */
   private getRetryDelay(e: unknown, attempt: number): number {
     // Check for Retry-After header (OpenAI SDK exposes headers)
-    const proxyRetryAfter = (e as any).type === "codex_proxy_error" ? (e as any).error?.retry_after : undefined;
+    const proxyRetryAfter = isProxyError(e) ? (e as any).error?.retry_after : undefined;
     const headers = (e as any).headers ?? {};
     if (headers) {
       const retryAfter = headers["retry-after"] ?? headers.get?.("retry-after") ?? proxyRetryAfter;

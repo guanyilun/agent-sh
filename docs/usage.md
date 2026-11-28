@@ -137,7 +137,7 @@ agent-sh --provider anthropic  # defaults to claude-sonnet-5-5
 
 The built-in catalog also includes `claude-opus-5-5` and `claude-haiku-5-5`. All three have a [1M-token context window](https://platform.claude.com/docs/en/build-with-claude/context-windows). In a running session, use `/model claude-haiku-5-5@anthropic` to switch.
 
-Ash sends Chat Completions requests directly to Anthropic’s [OpenAI compatibility endpoint](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk), not through OpenRouter. This is not the native Messages API: ash cannot set Claude’s thinking effort through this endpoint, and native features such as explicit prompt caching and citations are not exposed.
+Requests go to Anthropic's native Messages API through the built-in [anthropic-provider](../src/agent/extensions/anthropic-provider/README.md), with prompt caching, adaptive thinking (`/thinking` sets the effort) and summarized thinking in the display.
 
 ### OpenAI
 
