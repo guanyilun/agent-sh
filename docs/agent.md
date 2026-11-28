@@ -373,7 +373,7 @@ Each entry is a `(provider, model)` target — a serializable identity plus capa
 
 ```typescript
 interface Model {
-  id: string;               // model id, e.g. "deepseek/deepseek-v4-flash"
+  id: string;               // model id, e.g. "deepseek/deepseek-v4.1-flash-1017"
   provider: string;         // identity is the (provider, id) pair
   contextWindow?: number;   // per-model override for the auto-compact threshold
   maxTokens?: number;

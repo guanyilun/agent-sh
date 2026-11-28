@@ -22,7 +22,7 @@ const EXAMPLE_SETTINGS = {
     openrouter: {
       apiKey: "$OPENROUTER_API_KEY",
       baseURL: "https://openrouter.ai/api/v1",
-      defaultModel: "anthropic/claude-sonnet-4.6",
+      defaultModel: "deepseek/deepseek-v4.1-flash-1017",
     },
     openai: {
       apiKey: "$OPENAI_API_KEY",

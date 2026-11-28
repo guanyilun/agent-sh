@@ -9,7 +9,7 @@ import { resolveApiKey } from "../../cli/auth/keys.js";
 
 const BASE_URL = "https://openrouter.ai/api/v1";
 
-const DEFAULT_MODELS = ["deepseek/deepseek-v4-flash"];
+const DEFAULT_MODELS = ["deepseek/deepseek-v4.1-flash-1017"];
 
 // Built-in defaults for models requiring reasoning_content echoed back
 // (server 400s without it). Extend or override in settings.json:
