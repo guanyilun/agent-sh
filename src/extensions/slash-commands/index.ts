@@ -194,8 +194,31 @@ export default function activate(ctx: ExtensionContext): void {
     const { models, active } = bus.emitPipe("config:get-models", { models: [], active: null });
     const counts = new Map<string, number>();
     for (const m of models) counts.set(m.id, (counts.get(m.id) ?? 0) + 1);
+    // Rank before truncating: large fetched catalogs (e.g. openrouter) would
+    // otherwise crowd out user-configured models past the 15-item cap.
+    let providerCfg: Record<string, { models?: unknown[] }> = {};
+    try {
+      providerCfg = (ctx.call("config:settings")?.get()?.providers ?? {}) as typeof providerCfg;
+    } catch { /* no settings service — fall back to catalog order */ }
+    const isConfigured = (m: { id: string; provider: string }) =>
+      (providerCfg[m.provider]?.models ?? []).some((e) =>
+        (typeof e === "string" ? e : (e as { id?: string })?.id) === m.id);
+    const tier = (m: { id: string; provider: string }) => {
+      if (active && m.id === active.id && m.provider === active.provider) return 0;
+      if (active && m.provider === active.provider) return 1;
+      if (isConfigured(m)) return 2;
+      return 3;
+    };
+    const matchRank = (id: string) => {
+      const lower = id.toLowerCase();
+      const base = lower.slice(lower.lastIndexOf("/") + 1);
+      return lower.startsWith(partial) || base.startsWith(partial) ? 0 : 1;
+    };
     const items = models
       .filter((m) => m.id.toLowerCase().includes(partial))
+      .map((m, i) => ({ m, i, t: tier(m), r: matchRank(m.id) }))
+      .sort((a, b) => a.t - b.t || a.r - b.r || a.i - b.i)
+      .map(({ m }) => m)
       .slice(0, 15)
       .map((m) => {
         const ambiguous = (counts.get(m.id) ?? 0) > 1;
