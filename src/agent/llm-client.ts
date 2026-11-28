@@ -15,6 +15,12 @@ import type {
 
 export type { ChatCompletionMessageParam, ChatCompletionTool };
 
+/** Loopback provider proxies (codex, anthropic) tag their error envelopes. */
+export function isProxyError(e: unknown): boolean {
+  const type = (e as { type?: unknown } | null)?.type;
+  return type === "codex_proxy_error" || type === "anthropic_proxy_error";
+}
+
 /** Codex may acknowledge SSE before the upstream HTTP status is available.
  * The SDK preserves the later error envelope but leaves APIError.status empty.
  */
@@ -23,7 +29,7 @@ export function llmErrorStatus(error: unknown): number | undefined {
   const e = error as Error & { status?: number; type?: string; error?: { status?: unknown } };
   if (typeof e.status === "number") return e.status;
   const status = e.error?.status;
-  return e.type === "codex_proxy_error" && typeof status === "number"
+  return isProxyError(e) && typeof status === "number"
     && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
 }
 

@@ -1,9 +1,10 @@
 /** Subprocess driver for tests/agent/builtin-provider-activation.test.ts.
- *  Runs activateAgent (which calls every built-in provider activator),
+ *  Runs activateAgent (every built-in provider activator) and the anthropic-provider extension,
  *  fires core:extensions-loaded, then dumps the registered provider ids
  *  and any agent:register-backend events that fired. */
 import { createCore } from "../../src/core/index.js";
 import { activateAgent } from "../../src/agent/index.js";
+import activateAnthropic from "../../src/agent/extensions/anthropic-provider/index.js";
 import type { AppConfig } from "../../src/shell/host-types.js";
 import type { ProviderRegistration } from "../../src/agent/host-types.js";
 
@@ -21,6 +22,8 @@ async function main() {
 
   const ctx = core.extensionContext({ quit: () => {} });
   activateAgent(ctx);
+  // Built-in extension providers load before core:extensions-loaded, as in boot.ts.
+  await activateAnthropic(ctx);
 
   core.bus.emit("core:extensions-loaded", { names: [] });
   await new Promise((r) => setImmediate(r));

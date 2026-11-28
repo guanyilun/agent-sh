@@ -17,6 +17,7 @@ export const BUILTIN_EXTENSIONS: Array<{
   { name: "slash-commands",    load: () => import("./slash-commands/index.js").then(m => m.default) },
   { name: "file-autocomplete", load: () => import("./file-autocomplete.js").then(m => m.default) },
   { name: "codex-provider",    load: () => import("../agent/extensions/codex-provider/index.js").then(m => m.default) },
+  { name: "anthropic-provider", load: () => import("../agent/extensions/anthropic-provider/index.js").then(m => m.default) },
 ];
 
 /**
