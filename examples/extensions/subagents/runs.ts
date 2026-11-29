@@ -63,11 +63,41 @@ export class RunStore {
     try { return JSON.parse(fs.readFileSync(path.join(this.root, id, "run.json"), "utf8")); } catch { return undefined; }
   }
 
+  /** The journal of a run, for resume.  Read line by line: a long run's journal (prompts and reasoning items of
+   *  thousands of calls) can exceed the longest string Node can hold, and reading it whole then failed silently,
+   *  so a resume reused nothing.  A missing journal is an empty replay; an unreadable one, or a bad line before the
+   *  last, is an error (a resume that quietly reruns everything costs a whole run).  A cut last line (a killed run)
+   *  is skipped. */
   journal(id: string): JournalEntry[] {
+    const file = path.join(this.root, id, "journal.jsonl");
+    let fd: number;
+    try { fd = fs.openSync(file, "r"); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw new Error(`cannot read the journal of run ${id}: ${(e as Error).message}`);
+    }
+    const entries: JournalEntry[] = [];
+    const parse = (line: Buffer, last: boolean) => {
+      if (!line.length) return;
+      try { entries.push(JSON.parse(line.toString("utf8"))); } catch (e) {
+        if (!last) throw new Error(`journal of run ${id}, line ${entries.length + 1}: ${(e as Error).message}`);
+      }
+    };
+    const chunk = Buffer.alloc(1 << 22);
+    let pending: Buffer[] = [];
     try {
-      return fs.readFileSync(path.join(this.root, id, "journal.jsonl"), "utf8")
-        .split("\n").filter(Boolean).map(line => JSON.parse(line));
-    } catch { return []; }
+      for (let n; (n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
+        let start = 0;
+        for (let end = chunk.indexOf(10, 0); end !== -1 && end < n; end = chunk.indexOf(10, start)) {
+          pending.push(Buffer.from(chunk.subarray(start, end)));
+          parse(Buffer.concat(pending), false);
+          pending = [];
+          start = end + 1;
+        }
+        if (start < n) pending.push(Buffer.from(chunk.subarray(start, n)));
+      }
+      parse(Buffer.concat(pending), true);
+    } finally { fs.closeSync(fd); }
+    return entries;
   }
 
   list(limit = 10): (RunRecord & { interrupted: boolean })[] {
