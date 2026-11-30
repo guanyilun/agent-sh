@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { discoverAgents, findAgent, fromRegistration, type AgentDef, type AgentRegistration } from "./agents.js";
 import { describe, JobTable, type JobOutcome } from "./jobs.js";
 import { Semaphore } from "./semaphore.js";
+import { GlobalSlots, type Release } from "./global-slots.js";
 import { controlProblem } from "./control.js";
 import { applyRole, rolesProblems, splitProviderModel, type RoleDef, type RoleEntry } from "./models.js";
 import { RunStore } from "./runs.js";
@@ -110,6 +111,9 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     ...ctx.getExtensionSettings("subagents", {
       maxConcurrency: 4, maxIterations: 25, maxRunsPerWorkflow: 50, backgroundWake: true, workflowTokenBudget: 0,
       roles: {} as Record<string, RoleEntry>,
+      // limits shared by every run of this user ({"my-provider": 4}: provider, provider:model or model), held as lock
+      // files in globalConcurrencyDir: an endpoint's capacity, where config.concurrency is one run's choice
+      globalConcurrency: {} as Record<string, number>, globalConcurrencyDir: "",
     }),
     ...definedOnly({
       maxConcurrency: typeof runConfig?.concurrency === "object" ? runConfig.concurrency.default : runConfig?.concurrency,
@@ -149,6 +153,8 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     if (!pools.has(key)) pools.set(key, new Semaphore(Math.max(1, limits[key]!)));
     return pools.get(key)!;
   };
+  const globalSlots = new GlobalSlots(settings.globalConcurrencyDir || path.join(os.homedir(), ".agent-sh", "global-slots"),
+                                      settings.globalConcurrency ?? {});
 
   // Status goes in dynamic context, results come back as tool results, and a
   // short note wakes the agent only when it's idle with unread results.
@@ -767,8 +773,12 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     const meta: SubagentRunMeta = {};
     const slot = slotFor(spec, def);
     await slot.acquire();
+    let heldGlobal: Release | undefined;
     let text: string;
     try {
+      // the run's own slot first, then a global one, so a run's queued calls do not hold global slots
+      const globalKey = globalSlots.keyFor(spec.provider, spec.model ?? def?.model);
+      if (globalKey) heldGlobal = await globalSlots.acquire(globalKey, signal);
       if (signal?.aborted) throw new Error("cancelled");
       extra.onStart?.();
       text = await runSubagent({
@@ -805,6 +815,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       extra.onMeta?.(meta);
       if (meta.degraded === "iterations" || meta.degraded === "budget") extra.onDegraded?.(meta.degraded);
     } finally {
+      heldGlobal?.();
       slot.release();
     }
     progress?.(signal?.aborted ? "cancelled"
