@@ -95,21 +95,58 @@ test("an empty reply is re-sent with the same conversation, at most twice", asyn
   }
 });
 
-test("an empty reply that reached max_tokens is not re-sent: it fails with the reason", async () => {
+// The reasoning used the whole max_tokens: the step is re-sent within the turn (its earlier steps kept), two reasoning
+// levels lower each time and with a note to act now; only when that also fails does the run fail with the reason.
+function lengthThen(answerOn: number, requests: { effort: unknown; messages: unknown[] }[]) {
   let n = 0;
-  const llmClient = {
+  return {
     model: "stub",
-    stream: async () => {
-      n++;
+    stream: async (request: { messages: unknown[]; reasoning_effort?: unknown }) => {
+      requests.push({ effort: request.reasoning_effort, messages: structuredClone(request.messages) });
+      const call = ++n;
       return (async function* () {
-        yield { choices: [{ delta: { reasoning_content: "thinking" } }] };
-        yield { choices: [{ delta: {}, finish_reason: "length" }] };
-        yield { choices: [], usage };
+        if (call === 1) {
+          yield { choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "touch", arguments: "{}" } }] } }] };
+          yield { choices: [], usage };
+        } else if (call < answerOn) {
+          yield { choices: [{ delta: { reasoning_content: "thinking" } }] };
+          yield { choices: [{ delta: {}, finish_reason: "length" }] };
+          yield { choices: [], usage };
+        } else {
+          yield { choices: [{ delta: { content: "done." } }] };
+          yield { choices: [], usage };
+        }
       })();
     },
   } as unknown as LlmClient;
-  await assert.rejects(runSubagent({ systemPrompt: "s", task: "t", llmClient, tools: [] }), /max_tokens/);
-  assert.equal(n, 1);
+}
+
+test("a reply that reached max_tokens while reasoning is retried within the turn with less reasoning", async () => {
+  const requests: { effort: unknown; messages: unknown[] }[] = [];
+  let touched = 0;
+  const touch: ToolDefinition = {
+    name: "touch", description: "side effect", input_schema: { type: "object", properties: {} }, modifiesFiles: true,
+    execute: async () => { touched++; return { content: "ok", exitCode: 0, isError: false }; },
+  };
+  const text = await runSubagent({ systemPrompt: "s", task: "t", llmClient: lengthThen(4, requests), tools: [touch],
+                                   reasoningParams: { reasoning_effort: "xhigh" } });
+  assert.equal(text, "done.");
+  assert.equal(touched, 1, "the earlier tool step is kept, not repeated");
+  assert.deepEqual(requests.map((r) => r.effort), ["xhigh", "xhigh", "medium", "minimal"]);
+  assert.ok(JSON.stringify(requests[3].messages).includes("c1"), "the retry still holds the earlier tool step");
+  assert.ok(JSON.stringify(requests[3].messages).includes("reasoned until the output limit"), "with the note to act now");
+  assert.ok(!JSON.stringify(requests[1].messages).includes("reasoned until the output limit"), "the first try has no note");
+});
+
+test("a reply that keeps reaching max_tokens fails with the reason after the retries", async () => {
+  const requests: { effort: unknown; messages: unknown[] }[] = [];
+  const touch: ToolDefinition = {
+    name: "touch", description: "x", input_schema: { type: "object", properties: {} },
+    execute: async () => ({ content: "ok", exitCode: 0, isError: false }),
+  };
+  await assert.rejects(runSubagent({ systemPrompt: "s", task: "t", llmClient: lengthThen(99, requests), tools: [touch] }),
+                       /max_tokens/);
+  assert.equal(requests.length, 1 + 1 + 2);
 });
 
 test("every response reports its usage, finish reason and timing", async () => {
