@@ -76,6 +76,22 @@ export interface AgentLoopConfig {
 
 /** Re-sends of a request whose reply had neither text nor tool calls. */
 const MAX_EMPTY_RETRIES = 2;
+// A reply whose reasoning used the whole max_tokens is re-sent within the turn (its steps are kept), each time two
+// reasoning levels lower and with a note to act now, instead of ending the turn and losing its work.
+const MAX_LENGTH_RETRIES = 2;
+const REASONING_LADDER = ["max", "xhigh", "high", "medium", "low", "minimal"];
+const LENGTH_NOTE = "[Note from the system] Your previous attempt at this step reasoned until the output limit and "
+  + "produced no answer or tool call; that reasoning is lost.  Think briefly now: make the next tool call, or answer "
+  + "with what you have.";
+
+/** Reasoning parameters `steps` levels lower on the effort ladder (only `reasoning_effort` strings are lowered). */
+export function lowerReasoning(params: Record<string, unknown>, steps: number): Record<string, unknown> {
+  const effort = params.reasoning_effort;
+  if (steps <= 0 || typeof effort !== "string") return params;
+  const at = REASONING_LADDER.indexOf(effort);
+  if (at < 0) return params;
+  return { ...params, reasoning_effort: REASONING_LADDER[Math.min(REASONING_LADDER.length - 1, at + steps)] };
+}
 
 export class AgentLoop implements AgentBackend {
   private abortController: AbortController | null = null;
@@ -112,6 +128,8 @@ export class AgentLoop implements AgentBackend {
   private llmClient: LlmClient;
   private handlers: HandlerFunctions;
   private thinkingLevel = "off";
+  /** Reasoning levels to drop for the current request (a retry after the reasoning used the whole max_tokens). */
+  private reasoningCut = 0;
   private activeRun: Promise<AgentRunResult> | null = null;
   private runState: { options: AgentRunOptions; result: AgentRunResult } | null = null;
   private disposed = false;
@@ -1597,6 +1615,7 @@ export class AgentLoop implements AgentBackend {
     signal: AbortSignal,
   ): ReturnType<typeof this.streamResponse> {
     let empties = 0;
+    let lengthRetries = 0;
     // The long window exists to keep a run's earlier steps through an outage.  Before the run's first response there
     // are none: fail after the fixed few attempts, so the caller can move to another model within minutes.
     const window = this.runState && (this.responded.has(this.runState) || this.runState.options.retryFirstCall)
@@ -1604,12 +1623,22 @@ export class AgentLoop implements AgentBackend {
     let firstFailure: number | undefined;
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await this.streamResponse(systemPrompt, dynamicContext, signal);
+        this.reasoningCut = 2 * lengthRetries;
+        const note = lengthRetries ? (dynamicContext ? dynamicContext + "\n\n" : "") + LENGTH_NOTE : dynamicContext;
+        const response = await this.streamResponse(systemPrompt, note, signal);
         // A reply with neither text nor tool calls is no answer: gateways return one
         // when the backend stalls or times out (seen after 13-25 min of silence on a
         // vLLM/LiteLLM endpoint).  Nothing was recorded, so re-send, at most twice.
         const empty = !signal.aborted && response?.text?.trim() === "" && response.toolCalls?.length === 0;
         // Unless the reasoning used the whole max_tokens: the same request would do it again.
+        if (empty && response.finishReason === "length" && lengthRetries < MAX_LENGTH_RETRIES) {
+          lengthRetries++;
+          this.bus.emit("ui:info", {
+            message: `(reply reached max_tokens while reasoning; retrying this step with less reasoning — ${lengthRetries}/${MAX_LENGTH_RETRIES})`,
+          });
+          attempt--;
+          continue;
+        }
         if (empty && response.finishReason === "length") {
           throw new Error(`the reply reached max_tokens before any text or tool call (the reasoning `
             + `used the whole budget); lower the thinking level or raise the model's maxTokens`);
@@ -1721,7 +1750,7 @@ export class AgentLoop implements AgentBackend {
     );
 
     const requestParams = {
-      ...(this.runState?.options.reasoningParams ?? this.reasoningParams()),
+      ...lowerReasoning(this.runState?.options.reasoningParams ?? this.reasoningParams(), this.reasoningCut),
       messages,
       tools: apiTools,
       model: this.activeModel.id,
