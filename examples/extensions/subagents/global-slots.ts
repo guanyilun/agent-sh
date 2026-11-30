@@ -17,6 +17,24 @@ export class GlobalSlots {
   constructor(private dir: string, private limits: Record<string, number>, private pollMs = POLL_MS,
               private staleMs = STALE_MS, private heartbeatMs = HEARTBEAT_MS) {}
 
+  /** Whether this process can create slot files: '' when it can (or nothing is configured), else the problem.  A
+   *  sandboxed run can write only its own roots and the agent-sh home, so a directory elsewhere fails here, at launch,
+   *  instead of failing every capped call mid-run. */
+  writableProblem(): string {
+    if (!Object.values(this.limits).some(n => typeof n === "number" && n >= 1)) return "";
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      const probe = path.join(this.dir, `.probe-${process.pid}`);
+      fs.writeFileSync(probe, "");
+      fs.rmSync(probe, { force: true });
+      return "";
+    } catch (err) {
+      return `globalConcurrency: cannot write slot files in ${this.dir} (${(err as Error).message}); `
+        + "inside a sandbox only the run's write roots and the agent-sh home are writable: leave globalConcurrencyDir "
+        + "unset (its default is <agent-sh home>/global-slots) or point it at a writable directory.";
+    }
+  }
+
   /** The configured key that applies to a call: provider:model, then provider, then model. */
   keyFor(provider: string | undefined, model: string | undefined): string | undefined {
     return [provider && model && `${provider}:${model}`, provider, model]
