@@ -15,6 +15,11 @@ if [ "${1:-}" = "--selftest" ]; then
   "$me" --rw "$D" -- bash -c "echo x > '$HOME/.sbx_test'" 2>/dev/null; chk $? fail "write to \$HOME refused"
   "$me" --rw "$D" -- bash -c "echo x > /tmp/.sbx_test && test -f /tmp/.sbx_test" 2>/dev/null; chk $? ok "private /tmp writable"
   "$me" --rw "$D" -- bash -c "test ! -e /tmp/.sbx_test" 2>/dev/null; chk $? ok "private /tmp not shared between sandboxes"
+  HT="$(mktemp -d -p "$HOME" .sbx_home.XXXX)"; mkdir -p "$HT/home" "$HT/shared" "$HT/ext"
+  ln -s "$HT/shared" "$HT/home/signin"; ln -s "$HT/ext" "$HT/home/extensions"
+  "$me" --rw "$D" --home "$HT/home" -- bash -c "echo x > '$HT/home/signin/lock'" 2>/dev/null; chk $? ok "--home: a symlinked entry stays writable"
+  "$me" --rw "$D" --home "$HT/home" -- bash -c "echo x > '$HT/home/extensions/x'" 2>/dev/null; chk $? fail "--home: symlinked extensions stay read-only"
+  rm -rf "$HT"
   if [ -n "${SBX_ENDPOINT:-}" ]; then
     EPH="$SBX_ENDPOINT"; EP="import socket; socket.create_connection(('${EPH%:*}', ${EPH##*:}), 5)"
     "$me" --rw "$D" -- python3 -c "$EP" >/dev/null 2>&1; chk $? ok "network kept: inference endpoint ${EPH} reachable"
@@ -44,6 +49,12 @@ while [ $# -gt 0 ]; do
             for ro in settings.json keys.json extensions agents workflows; do
               # symlinks (keys.json -> ~/.agent-sh/keys.json) already resolve onto the read-only host
               [ -e "$h/$ro" ] && [ ! -L "$h/$ro" ] && args+=(--ro-bind "$h/$ro" "$h/$ro")
+            done
+            # other symlinked entries (a sign-in shared with another home) resolve outside the bind: keep them writable
+            for e in "$h"/* "$h"/.[!.]*; do
+              [ -L "$e" ] || continue
+              case " settings.json keys.json extensions agents workflows " in *" $(basename "$e") "*) continue ;; esac
+              t="$(readlink -f "$e")"; [ -d "$t" ] && args+=(--bind "$t" "$t")
             done; shift 2 ;;
     --no-net) args+=(--unshare-net); shift ;;
     --chdir) chdir="$(readlink -f "$2")"; shift 2 ;;
