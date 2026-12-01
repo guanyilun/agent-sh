@@ -158,8 +158,14 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     if (!pools.has(key)) pools.set(key, new Semaphore(Math.max(1, limits[key]!)));
     return pools.get(key)!;
   };
-  const globalSlots = new GlobalSlots(settings.globalConcurrencyDir || path.join(os.homedir(), ".agent-sh", "global-slots"),
+  // Default: the agent-sh home, which every run's sandbox keeps writable, so runs started there share the slots.
+  const agentHome = process.env.AGENT_SH_HOME ? path.resolve(process.env.AGENT_SH_HOME) : path.join(os.homedir(), ".agent-sh");
+  const globalSlots = new GlobalSlots(settings.globalConcurrencyDir || path.join(agentHome, "global-slots"),
                                       settings.globalConcurrency ?? {});
+  if (runConfig) bus.onPipe("run:checks", (p) => {
+    const problem = globalSlots.writableProblem();
+    return problem ? { ...p, problems: [...p.problems, problem] } : p;
+  });
 
   // Status goes in dynamic context, results come back as tool results, and a
   // short note wakes the agent only when it's idle with unread results.

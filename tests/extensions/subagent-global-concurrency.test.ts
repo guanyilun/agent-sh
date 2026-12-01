@@ -57,3 +57,12 @@ test("acquire rejects when the call is cancelled while waiting", async () => {
   await assert.rejects(p, /cancelled/);
   held();
 });
+
+test("an unwritable slot directory is reported (at launch), and nothing configured needs no directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "slots-"));
+  const blocker = join(dir, "file");
+  writeFileSync(blocker, "");
+  assert.match(new GlobalSlots(join(blocker, "slots"), { "provider-a": 2 }).writableProblem(), /cannot write slot files/);
+  assert.equal(new GlobalSlots(join(blocker, "slots"), {}).writableProblem(), "");
+  assert.equal(new GlobalSlots(join(dir, "slots"), { "provider-a": 2 }).writableProblem(), "");
+});
