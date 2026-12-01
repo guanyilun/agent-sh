@@ -2,7 +2,7 @@
 import type { AgentContext, ExtensionContext } from "agent-sh/types";
 import type { ToolDefinition } from "agent-sh/agent/types";
 import { runSubagent, type SubagentOptions, type SubagentRunMeta } from "agent-sh/agent/subagent";
-import { effectiveReasoningLevel, getSettings } from "agent-sh/settings";
+import { effectiveReasoningLevel, getSettings, reloadSettings } from "agent-sh/settings";
 import { delegatedTools } from "agent-sh/runtime";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -13,7 +13,7 @@ import { describe, JobTable, type JobOutcome } from "./jobs.js";
 import { Semaphore } from "./semaphore.js";
 import { GlobalSlots, type Release } from "./global-slots.js";
 import { controlProblem } from "./control.js";
-import { applyRole, rolesProblems, splitProviderModel, type RoleDef, type RoleEntry } from "./models.js";
+import { applyRole, applyRoleFresh, rolesProblems, splitProviderModel, type RoleDef, type RoleEntry } from "./models.js";
 import { RunStore } from "./runs.js";
 import { coerce, example, normalizeSchema, validate } from "./schema.js";
 import * as os from "node:os";
@@ -125,6 +125,11 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
   };
   if (runConfig) bus.onPipe("run:checks", (p) => ({ ...p, handled: [...p.handled, ...RUN_CONFIG_KEYS], problems: [...p.problems, ...retryProblems(runConfig.retry), ...concurrencyProblems(runConfig.concurrency), ...controlProblems(runConfig), ...rolesProblems(runConfig.roles, "config.roles")] }));
   const roles: Record<string, RoleEntry> = { ...(settings.roles ?? {}) };
+  // the same source the run's roles came from, read again (the settings file is cached until reloaded)
+  const settingsRoles = (): Record<string, RoleEntry> | undefined => {
+    reloadSettings();
+    return ctx.getExtensionSettings("subagents", { roles: {} as Record<string, RoleEntry> }).roles;
+  };
   for (const [name, def] of Object.entries(runConfig?.roles ?? {}))
     roles[name] = typeof def === "string" || typeof roles[name] !== "object" ? def : { ...(roles[name] as RoleDef), ...def };
   const retryWindowMs = (runConfig?.retry?.windowMin ?? 45) * 60_000;
@@ -656,7 +661,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
 
   async function dryRunTask(spec: RunSpec, ctl: TaskControl): Promise<TaskResult> {
     if (spec.agent && !findAgent(loadAgents(), spec.agent)) throw new Error(`unknown agent: ${spec.agent}`);
-    applyRole(spec, roles);
+    applyRoleFresh(spec, roles, settingsRoles);
     const firstLine = spec.task.split("\n")[0]!.slice(0, 120);
     const value = spec.schema ? example(normalizeSchema(spec.schema)) : undefined;
     ctl.progress(`(dry run) ${firstLine}${value === undefined ? "" : ` → ${JSON.stringify(value)}`}`);
@@ -719,7 +724,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     progress?: (line: string) => void,
     extra: RunExtras = {},
   ): Promise<string> {
-    const spec = splitProviderModel(applyRole(given, roles), isProvider);
+    const spec = splitProviderModel(applyRoleFresh(given, roles, settingsRoles), isProvider);
     const llmClient = clientFor(spec, def);
 
     const cwd = ctx.call("cwd") as string;

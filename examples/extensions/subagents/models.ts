@@ -31,6 +31,19 @@ export function applyRole<T extends { role?: string; model?: string; provider?: 
   return { ...spec, ...inherited, ...own };
 }
 
+/** applyRole, but a role the table lacks is looked up again in freshly read settings before it is an error, and any
+ *  roles found there that the table lacks are added to it: a role added to the settings while a long run is going is
+ *  usable without a restart.  Roles the table already has are never replaced, so a run keeps one meaning per name. */
+export function applyRoleFresh<T extends { role?: string; model?: string; provider?: string; thinking?: string }>(
+  given: T, roles: Record<string, RoleEntry>, reload: () => Record<string, RoleEntry> | undefined): T {
+  const name = given.role ?? (!given.provider && given.model ? given.model : undefined);
+  if (given.role && name && !resolveRole(name, roles)) {
+    for (const [key, def] of Object.entries(reload() ?? {}))
+      if (!Object.prototype.hasOwnProperty.call(roles, key)) roles[key] = def;
+  }
+  return applyRole(given, roles);
+}
+
 export function rolesProblems(roles: unknown, where: string): string[] {
   if (roles === undefined) return [];
   if (!roles || typeof roles !== "object" || Array.isArray(roles)) return [`${where} must be a dict of role name -> dict(model=..., thinking=...)`];
