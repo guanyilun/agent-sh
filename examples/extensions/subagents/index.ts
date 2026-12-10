@@ -736,6 +736,8 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         dynamicContext: spec.live ? () => readLive(path.resolve(cwd, spec.live!)) : undefined,
         reasoningParams: reasoningParams(spec.thinking ?? def?.thinking ?? defaultThinking(), spec.model ?? def?.model ?? llmClient.model, spec.provider),
         contextWindow: contextWindow(spec.model ?? def?.model ?? llmClient.model, spec.provider),
+        // a model's echoReasoning setting (settings.json, providers.<p>.models[].echoReasoning); unset keeps the echo
+        echoReasoning: findModel(spec.model ?? def?.model ?? llmClient.model, spec.provider)?.echoReasoning,
         outMeta: meta,
         // Each response is logged with the model and provider that produced it (a turn may override either).
         onUsage: (u) => {
@@ -828,7 +830,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     return bus.emitPipe("config:get-thinking", { level: "", levels: [], supported: true }).level || (ctx.call("config:settings")?.get() ?? getSettings()).thinkingLevel || undefined;
   }
 
-  type CatalogModel = { id: string; provider: string; contextWindow?: number; reasoning?: boolean; supportsReasoningEffort?: boolean; reasoningLevels?: string[] };
+  type CatalogModel = { id: string; provider: string; contextWindow?: number; echoReasoning?: boolean; reasoning?: boolean; supportsReasoningEffort?: boolean; reasoningLevels?: string[] };
   // The same id can be listed by several providers (gpt-5.5 on codex and on a gateway): match the run's provider,
   // else the session's active one, and never borrow another provider's entry when the run names its own.
   function findModel(modelId: string, provider?: string): CatalogModel | undefined {
