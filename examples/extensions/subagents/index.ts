@@ -51,7 +51,7 @@ const PARENT_CONTEXT_CHARS = 12_000;
 const FANOUT_RESULT_CHARS = 24_000;
 const CANCELLED_BY_USER = "cancelled by the user";
 
-interface TaskSpec { agent?: string; label?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number }
+interface TaskSpec { agent?: string; label?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number; priority?: boolean }
 
 const RUN_CONFIG_KEYS = ["agents", "concurrency", "maxIterations", "maxRuns", "budgetTokens", "budgetUncached", "python", "retry", "steerDir", "control", "roles"];
 const RETRY_KEYS = ["windowMin", "firstCall"];
@@ -712,7 +712,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       steer: (text) => { if (extra.inject) extra.inject(text); else userSteers.push(text); },
     });
     const slot = slotFor(spec, def);
-    await slot.acquire();
+    await slot.acquire(!!spec.priority);
     let heldGlobal: Release | undefined;
     let text: string;
     try {

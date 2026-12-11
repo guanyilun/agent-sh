@@ -32,6 +32,10 @@ export interface RunOptions {
   /** Compact the run once its prompt passes this many tokens (old tool output is cleared: a file can be re-read, a
    *  command re-run; a very long run also loses its middle steps), instead of only near the model's context window. */
   contextTokens?: number;
+  /** Wait for a concurrency slot ahead of the calls already waiting: for a call that continues work which already
+   *  held a slot (a later turn, a continuation after compaction), so it does not queue behind new starts.  Not an
+   *  input: replay ignores it. */
+  priority?: boolean;
   /** agent() only, first turn: start from an earlier run's conversation, rebuilt from its transcripts
    *  ({ run: its id, conversation: the agent's id there }).  A turn that was cut mid-work is included up to its last
    *  complete step, so the new turn can say "you were interrupted; continue". */

@@ -2,9 +2,10 @@ export class Semaphore {
   private waiting: (() => void)[] = [];
   constructor(private free: number) {}
 
-  acquire(): Promise<void> {
+  /** `front`: wait ahead of the callers already waiting (a call continuing work that already held a slot). */
+  acquire(front = false): Promise<void> {
     if (this.free > 0) { this.free--; return Promise.resolve(); }
-    return new Promise(resolve => this.waiting.push(resolve));
+    return new Promise(resolve => { if (front) this.waiting.unshift(resolve); else this.waiting.push(resolve); });
   }
 
   release(): void {
