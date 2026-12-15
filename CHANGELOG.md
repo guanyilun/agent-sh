@@ -8,6 +8,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ## [Unreleased]
 
+### Added
+
+- `/codex-login --device` lets you sign in to ChatGPT over SSH or on a headless machine.
+- `agent-sh auth login codex` signs in to a ChatGPT subscription from the CLI.
+  `auth list` and `auth logout codex` manage that shared sign-in. Browser or
+  device login is selected by default based on whether the command runs over SSH.
+  `--browser` and `--device` choose explicitly.
+
 ## [0.17.0] - 2026-11-05
 
 ### Added

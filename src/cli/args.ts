@@ -11,8 +11,9 @@ Usage: agent-sh [options]
                                           --dev links the extension against the running host's core (local development)
        agent-sh uninstall <name>          Remove an installed extension
        agent-sh list                      List installed extensions
-       agent-sh auth login [provider]     Store an API key for a built-in provider
-       agent-sh auth logout <provider>    Remove a stored key
+       agent-sh auth login [provider] [--browser|--device]
+                                          Sign in or store an API key
+       agent-sh auth logout <provider>    Sign out or remove a stored key
        agent-sh auth list                 Show configured providers
        agent-sh run <file> [--dry-run] [--resume [id]] [args...]
                                           Run a workflow file headless, with the setup it declares in \`config\`

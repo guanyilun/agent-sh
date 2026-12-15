@@ -2,7 +2,7 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
 import type { ExtensionContext } from "../../../shell/host-types.js";
-import { beginLogin, describeAccount, LoginCancelled, openBrowser, TokenStore, type PendingLogin } from "./auth.js";
+import { beginLogin, describeAccount, deviceLogin, LoginCancelled, openBrowser, TokenStore, type PendingLogin } from "./auth.js";
 import { resolveModels } from "./models.js";
 import { SESSION_HEADER, startProxy, type Proxy } from "./proxy.js";
 
@@ -62,42 +62,66 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
 
   const info = (message: string) => ctx.bus.emit("ui:info", { message });
   const error = (message: string) => ctx.bus.emit("ui:error", { message });
-  let pending: PendingLogin | null = null;
+  let pending: { controller: AbortController; browser?: PendingLogin } | undefined;
+  function cancelLogin() {
+    pending?.controller.abort();
+    pending?.browser?.cancel();
+    pending = undefined;
+  }
+  ctx.onDispose(cancelLogin);
 
-  ctx.registerCommand("codex-login", "Sign in with your ChatGPT account (Codex subscription)", async (args: string) => {
-    const pasted = args.trim();
-    if (pasted) {
-      if (!pending) return error("codex-login: no sign-in in progress. Run /codex-login first.");
+  ctx.registerCommand("codex-login", "Sign in with ChatGPT (use --device for SSH)", async (args: string) => {
+    const input = args.trim();
+    if (input && input !== "--device") {
+      if (input.startsWith("--")) return error("Usage: /codex-login [--device | <redirect URL>]");
+      if (!pending?.browser) return error("codex-login: no browser sign-in in progress. Run /codex-login first.");
       try {
-        pending.supply(pasted);
+        pending.browser.supply(input);
       } catch (err) {
         error(`codex-login: ${(err as Error).message}`);
       }
       return;
     }
 
-    pending?.cancel();
-    const login = await beginLogin({ originator: config.originator });
-    pending = login;
-    info(`codex-login: sign in at ${login.url}`);
-    openBrowser(login.url);
-    if (!login.callbackListening) {
-      info("codex-login: port 1455 is busy (another sign-in running?), so the browser can't hand back the code. "
-        + "After signing in, copy the final URL from the address bar and run /codex-login <url>.");
-    }
-    login.result.then(async (creds) => {
+    cancelLogin();
+    const controller = new AbortController();
+    pending = { controller };
+    const { signal } = controller;
+    const result = input === "--device"
+      ? deviceLogin((url, code) => {
+        if (!signal.aborted) info(`codex-login: open ${url} and enter ${code} within 15 minutes. `
+          + "Only enter a code you requested. Never share it. Waiting for authorization…");
+      }, signal)
+      : beginLogin({ originator: config.originator }).then(login => {
+        if (signal.aborted || !pending) {
+          login.cancel();
+        } else {
+          pending.browser = login;
+          info(`codex-login: sign in at ${login.url}`);
+          openBrowser(login.url);
+          if (!login.callbackListening) {
+            info("codex-login: port 1455 is busy. After signing in, copy the final URL from the address bar "
+              + "and run /codex-login <url>.");
+          }
+        }
+        return login.result;
+      });
+
+    // Keep the command prompt available for a pasted redirect, a retry or logout.
+    result.then(async (creds) => {
+      if (signal.aborted) return;
       store.save(creds);
       await ensureProxy();
-      info(`codex-login: signed in (${describeAccount(creds)}). Provider "${id}" is ready.`);
+      if (!signal.aborted) info(`codex-login: signed in (${describeAccount(creds)}). Provider "${id}" is ready.`);
     }).catch((err) => {
-      if (!(err instanceof LoginCancelled)) error(`codex-login: ${(err as Error).message}`);
+      if (!signal.aborted && !(err instanceof LoginCancelled)) error(`codex-login: ${(err as Error).message}`);
     }).finally(() => {
-      if (pending === login) pending = null;
+      if (pending?.controller === controller) pending = undefined;
     });
   });
 
   ctx.registerCommand("codex-logout", "Forget the stored ChatGPT sign-in", () => {
-    pending?.cancel();
+    cancelLogin();
     store.clear();
     info("codex-logout: signed out. Codex requests will fail until /codex-login.");
   });

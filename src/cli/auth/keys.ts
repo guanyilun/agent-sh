@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONFIG_DIR, getSettings, expandEnvVars } from "../../core/settings.js";
+import { BUILTIN_EXTENSIONS } from "../../extensions/index.js";
 
 export const KEYS_PATH = path.join(CONFIG_DIR, "keys.json");
 
@@ -17,6 +18,12 @@ export interface ProviderAuthInfo {
   unattached?: boolean;
   /** Auth UI shows "no auth required" instead of "not configured". */
   noAuth?: boolean;
+  auth?: {
+    methods: readonly { id: string; label: string }[];
+    status(): string | null;
+    login(method: string, ui: { info(message: string): void }): Promise<string>;
+    logout(): void;
+  };
 }
 
 export const KNOWN_PROVIDERS: ProviderAuthInfo[] = [
@@ -27,9 +34,14 @@ export const KNOWN_PROVIDERS: ProviderAuthInfo[] = [
   { id: "zai-coding-plan", label: "Z.AI Coding Plan", envVar: "ZAI_API_KEY" },
 ];
 
+export function authProviders(): ProviderAuthInfo[] {
+  const disabled = getSettings().disabledBuiltins ?? [];
+  return BUILTIN_EXTENSIONS.flatMap(ext => ext.auth && !disabled.includes(ext.name) ? [ext.auth()] : []);
+}
+
 /** Built-ins + settings + keys.json. Sync, no extension load. */
 export function listAllProviders(): ProviderAuthInfo[] {
-  const out: ProviderAuthInfo[] = [...KNOWN_PROVIDERS];
+  const out: ProviderAuthInfo[] = [...KNOWN_PROVIDERS, ...authProviders()];
   const seen = new Set(out.map((p) => p.id));
   const settingsProviders = getSettings().providers ?? {};
   for (const id of Object.keys(settingsProviders)) {
@@ -69,7 +81,7 @@ export async function listAllProvidersWithDiscovery(): Promise<ProviderAuthInfo[
  *  unattached or unknown ids — callers decide whether to accept them. */
 export function findProvider(id: string): ProviderAuthInfo | null {
   const lower = id.toLowerCase();
-  const known = KNOWN_PROVIDERS.find((p) => p.id === lower);
+  const known = [...KNOWN_PROVIDERS, ...authProviders()].find((p) => p.id === lower);
   if (known) return known;
   const settings = getSettings().providers ?? {};
   if (lower in settings) return { id: lower, label: lower, custom: true };
@@ -143,5 +155,5 @@ export function resolveApiKey(providerId: string): ResolvedKey {
 export function anyProviderConfigured(): boolean {
   // openai-compatible activates on OPENAI_BASE_URL alone (keyless local servers).
   if (process.env.OPENAI_BASE_URL) return true;
-  return listAllProviders().some((p) => resolveApiKey(p.id).key);
+  return listAllProviders().some((p) => p.auth ? p.auth.status() : resolveApiKey(p.id).key);
 }

@@ -2,6 +2,7 @@ import * as readline from "node:readline";
 import { palette as p } from "../../utils/palette.js";
 import {
   KNOWN_PROVIDERS,
+  authProviders,
   KEYS_PATH,
   loadKeysFile,
   saveKeysFile,
@@ -18,7 +19,7 @@ export async function runAuth(args: string[]): Promise<void> {
     return;
   }
   if (sub === "login") {
-    await runLogin(args[1]);
+    await runLogin(args.slice(1));
     return;
   }
   if (sub === "logout") {
@@ -35,21 +36,34 @@ export async function runAuth(args: string[]): Promise<void> {
 }
 
 function printHelp(): void {
-  const builtins = KNOWN_PROVIDERS.map((p) => p.id).join(" | ");
+  const builtins = [...KNOWN_PROVIDERS, ...authProviders()].map((p) => p.id).join(" | ");
   console.log(
-    `agent-sh auth — manage API keys for providers\n\n` +
+    `agent-sh auth — manage provider credentials\n\n` +
     `Usage:\n` +
-    `  agent-sh auth login [provider]   Store an API key (prompts if omitted)\n` +
-    `  agent-sh auth logout <provider>  Remove a stored key\n` +
-    `  agent-sh auth list               Show configured providers and key sources\n\n` +
+    `  agent-sh auth login [provider] [--browser|--device]\n` +
+    `                                  Sign in or store an API key\n` +
+    `  agent-sh auth logout <provider>  Sign out or remove a stored key\n` +
+    `  agent-sh auth list               Show provider authentication status\n\n` +
     `Built-in providers: ${builtins}\n` +
     `Custom providers declared in settings.json are also accepted by id.\n\n` +
-    `Keys are stored in ${KEYS_PATH} (chmod 0600).\n` +
+    `API keys are stored in ${KEYS_PATH} (chmod 0600).\n` +
     `Resolution order: settings.json > keys.json > env var.\n`,
   );
 }
 
-async function runLogin(providerArg: string | undefined): Promise<void> {
+async function runLogin(loginArgs: string[]): Promise<void> {
+  const modes = loginArgs.filter((arg) => arg === "--browser" || arg === "--device");
+  const unknownFlags = loginArgs.filter((arg) => arg.startsWith("--") && arg !== "--browser" && arg !== "--device");
+  if (unknownFlags.length || modes.length > 1) {
+    console.error("agent-sh auth: invalid or conflicting login flags.");
+    process.exit(1);
+  }
+  const providerArgs = loginArgs.filter((arg) => !arg.startsWith("--"));
+  if (providerArgs.length > 1) {
+    console.error("Usage: agent-sh auth login [provider] [--browser|--device]");
+    process.exit(1);
+  }
+  const providerArg = providerArgs[0];
   let provider: ProviderAuthInfo | null;
   if (providerArg) {
     const id = providerArg.toLowerCase();
@@ -69,6 +83,47 @@ async function runLogin(providerArg: string | undefined): Promise<void> {
     provider = await pickProvider();
   }
   if (!provider) process.exit(1);
+
+  if (provider.auth) {
+    const methods = provider.auth.methods;
+    let method = modes[0] === "--browser" ? "browser" : modes[0] === "--device" ? "device" : "";
+    if (method && !methods.some((m) => m.id === method)) {
+      console.error(`agent-sh auth: ${provider.label} does not support --${method}.`);
+      process.exit(1);
+    }
+    if (!method) {
+      if (!process.stdin.isTTY) {
+        console.error("agent-sh auth: OAuth login requires --browser or --device when stdin is not a TTY.");
+        process.exit(1);
+      }
+      const ssh = !!(process.env.SSH_CONNECTION || process.env.SSH_TTY || process.env.SSH_CLIENT);
+      const preferred = ssh ? "device" : "browser";
+      const fallback = Math.max(0, methods.findIndex(m => m.id === preferred)) + 1;
+      console.log(`Sign in with ${provider.label}`);
+      methods.forEach((item, i) => console.log(`  ${i + 1}) ${item.label}`));
+      const answer = await promptLine(`Choice [${fallback}]: `);
+      const choice = Number(answer.trim() || fallback);
+      method = methods[choice - 1]?.id ?? "";
+      if (!method) {
+        console.error("agent-sh auth: invalid or unsupported sign-in choice.");
+        process.exit(1);
+      }
+    }
+    try {
+      const message = await provider.auth.login(method, {
+        info: (text) => console.log(text),
+      });
+      console.log(`${p.success}✓${p.reset} ${message || `Signed in to ${provider.label}.`}`);
+    } catch (err) {
+      console.error(`agent-sh auth: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+    return;
+  }
+  if (modes.length) {
+    console.error(`agent-sh auth: ${provider.label} does not support OAuth sign-in flags.`);
+    process.exit(1);
+  }
 
   const key = await promptSecret(`Enter ${provider.label} API key: `);
   const trimmed = key.trim();
@@ -101,6 +156,17 @@ function runLogout(providerArg: string | undefined): void {
     process.exit(1);
   }
   const id = providerArg.toLowerCase();
+  const provider = findProviderById(id);
+  if (provider?.auth) {
+    try {
+      provider.auth.logout();
+      console.log(`${p.success}✓${p.reset} Signed out of ${provider.label}.`);
+    } catch (err) {
+      console.error(`agent-sh auth: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+    return;
+  }
   const keys = { ...loadKeysFile() };
   if (!(id in keys)) {
     console.log(`agent-sh auth: no stored key for ${id}.`);
@@ -113,17 +179,20 @@ function runLogout(providerArg: string | undefined): void {
 
 async function runList(): Promise<void> {
   const providers = await listAllProvidersWithDiscovery();
-  console.log("Provider key status:\n");
+  console.log("Provider authentication status:\n");
   const idWidth = Math.max(...providers.map((p) => p.id.length));
   for (const info of providers) {
-    const resolved = resolveApiKey(info.id);
+    const status = info.auth?.status();
+    const resolved = info.auth ? null : resolveApiKey(info.id);
     const padded = info.id.padEnd(idWidth);
     const marker = info.custom
       ? `  ${p.dim}custom${p.reset}`
       : info.unattached
       ? `  ${p.dim}unattached${p.reset}`
       : "";
-    if (resolved.key) {
+    if (status) {
+      console.log(`  ${p.success}●${p.reset} ${padded}  ${p.dim}(${status})${p.reset}${marker}`);
+    } else if (resolved?.key) {
       console.log(`  ${p.success}●${p.reset} ${padded}  ${p.dim}(${sourceLabel(resolved.source, info)})${p.reset}${marker}`);
     } else if (info.noAuth) {
       console.log(`  ${p.success}●${p.reset} ${padded}  ${p.dim}(no auth required)${p.reset}${marker}`);
@@ -143,8 +212,11 @@ async function pickProvider(): Promise<ProviderAuthInfo | null> {
   const providers = await listAllProvidersWithDiscovery();
   console.log("Select a provider:");
   providers.forEach((info, i) => {
-    const resolved = resolveApiKey(info.id);
-    const tag = resolved.key
+    const status = info.auth?.status();
+    const resolved = info.auth ? null : resolveApiKey(info.id);
+    const tag = status
+      ? `${p.dim}(${status})${p.reset}`
+      : resolved?.key
       ? `${p.dim}(currently from ${sourceLabel(resolved.source, info)})${p.reset}`
       : info.noAuth
       ? `${p.dim}(no auth required)${p.reset}`
@@ -168,9 +240,23 @@ async function pickProvider(): Promise<ProviderAuthInfo | null> {
 function promptLine(question: string): Promise<string> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((resolve) => {
+    let answered = false;
     rl.question(question, (answer) => {
+      answered = true;
       rl.close();
       resolve(answer);
+    });
+    rl.once("SIGINT", () => {
+      answered = true;
+      rl.close();
+      console.error("\nagent-sh auth: login cancelled.");
+      process.exit(130);
+    });
+    rl.once("close", () => {
+      if (!answered) {
+        console.error("\nagent-sh auth: input closed.");
+        process.exit(1);
+      }
     });
   });
 }

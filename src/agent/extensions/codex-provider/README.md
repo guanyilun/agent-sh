@@ -4,7 +4,9 @@ Use your ChatGPT subscription (the same sign-in the Codex app uses) as a provide
 
 ## Setup
 
-Built in: there's nothing to install. Sign in once with `/codex-login`, then make it the default provider in `~/.agent-sh/settings.json`:
+Built in: there's nothing to install. Sign in with `agent-sh auth login codex`
+(or run `agent-sh auth login` and choose `codex`), then make it the default
+provider in `~/.agent-sh/settings.json`:
 
 ```json
 { "defaultProvider": "codex" }
@@ -14,6 +16,12 @@ To turn it off, add `"codex-provider"` to `disabledBuiltins`.
 
 ## Use
 
+The CLI opens browser sign-in by default locally and uses device sign-in by
+default over SSH. Pass `--browser` or `--device` to `agent-sh auth login codex`
+to bypass the prompt. Check or clear the shared credentials with
+`agent-sh auth list` and `agent-sh auth logout codex`. The slash commands below
+remain available and use the same credential store.
+
 ```
 /codex-login      # opens the browser; sign in with your ChatGPT account
 /codex-status     # account, plan, token expiry, models
@@ -21,6 +29,14 @@ To turn it off, add `"codex-provider"` to `disabledBuiltins`.
 /thinking high    # maps to Codex reasoning effort (off = server default)
 /codex-logout
 ```
+
+For SSH or a headless machine, `/codex-login --device` also starts device
+sign-in. Open the displayed link in a trusted browser and enter the one-time
+code within 15 minutes. Keep the terminal session open until sign-in completes.
+Never share the code. The machine running agent-sh stores the tokens. No
+browser or callback port is needed on that machine.
+
+If device login is disabled, check your ChatGPT security settings or ask your workspace administrator about [device code authentication](https://developers.openai.com/codex/auth/). Starting another login cancels a pending attempt. `/codex-logout` also clears saved credentials.
 
 If port 1455 is busy (for example, another sign-in is open), finish signing in in the browser. Then copy the final URL from the address bar and run `/codex-login <url>`.
 

@@ -59,16 +59,24 @@ Once installed, pick a backend below.
 
 ### Option A: Use the built-in agent (ash) — recommended
 
-`ash` is agent-sh's own lightweight agent, and the path most users should start with: it shares its tool surface with the rest of the system, so extensions you install (new tools, content transforms, slash commands, themes) compose with it directly. It works with any OpenAI-compatible API — pick one of the zero-config paths below, no settings file needed. The built-in providers (openrouter, openai, deepseek, ollama, zai-coding-plan, opencode — plus openai-compatible when `OPENAI_BASE_URL` is set, and `codex` once you `/codex-login` with a ChatGPT subscription) register on startup; ash activates the first one with a usable key.
+`ash` is agent-sh's own lightweight agent, and the path most users should start with: it shares its tool surface with the rest of the system, so extensions you install (new tools, content transforms, slash commands, themes) compose with it directly. It works with any OpenAI-compatible API — pick one of the zero-config paths below, no settings file needed. The built-in providers (openrouter, openai, deepseek, ollama, zai-coding-plan, opencode — plus openai-compatible when `OPENAI_BASE_URL` is set, and `codex` once you sign in with a ChatGPT subscription) register on startup; ash activates the first one with a usable key.
 
-**Quickest path** — store a key once via the auth subcommand:
+**Quickest path** — choose a provider and sign in or save an API key.
 
 ```bash
 agent-sh auth login          # picks a provider interactively
-agent-sh                     # launches with the saved key
+agent-sh                     # launches with the saved credentials
 ```
 
-Keys are written to `~/.agent-sh/keys.json` (chmod 0600). Resolution order is `settings.json` → `keys.json` → env var, so an env var or settings entry will still win when present. `auth login` also accepts any provider you declare under `providers` in `settings.json` — useful for custom OpenAI-compatible endpoints where the URL is committable but the key shouldn't be.
+For Codex, run `agent-sh auth login codex` or choose `codex` from the
+interactive list. The prompt defaults to browser sign-in locally and device
+code over SSH. Use `--browser` or `--device` to choose explicitly.
+Check the status with `agent-sh auth list` and clear the sign-in with
+`agent-sh auth logout codex`. The `/codex-login`, `/codex-status`, and
+`/codex-logout` slash commands remain available inside ash. Both interfaces use
+the same Codex credential store.
+
+API keys are written to `~/.agent-sh/keys.json` (chmod 0600). Resolution order is `settings.json` → `keys.json` → env var, so an env var or settings entry will still win when present. `auth login` also accepts any provider you declare under `providers` in `settings.json` — useful for custom OpenAI-compatible endpoints where the URL is committable but the key shouldn't be.
 
 Or export the env var directly:
 

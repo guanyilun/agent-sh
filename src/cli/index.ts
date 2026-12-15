@@ -84,7 +84,7 @@ async function main(): Promise<void> {
       .join(" / ");
     console.error(
       "\nagent-sh: no LLM provider configured.\n\n" +
-      "  Run `agent-sh auth login` to store an API key, or\n" +
+      "  Run `agent-sh auth login` to sign in or store an API key, or\n" +
       `  export ${envVars}, or\n` +
       "  run `agent-sh init` for a settings.json template.\n",
     );

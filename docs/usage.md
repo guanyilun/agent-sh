@@ -77,12 +77,12 @@ agent-sh install <name>         # install a bundled extension (e.g. agent-sh ins
 agent-sh install ./path/to/ext  # install from a local path
 agent-sh uninstall <name>       # remove an installed extension
 agent-sh list                   # show extensions discovered from ~/.agent-sh/extensions/ and settings.json
-agent-sh auth login [provider]  # store an API key; provider list is discovered from built-ins, settings.json, and any extension that calls ctx.agent.providers.register
-agent-sh auth logout <provider> # remove a stored key
-agent-sh auth list              # show configured providers and their key source ("(no auth required)" for local-daemon providers registered with noAuth: true)
+agent-sh auth login [provider]  # store an API key or sign in to Codex; prompts for a provider if omitted
+agent-sh auth logout <provider> # remove a stored key or Codex sign-in
+agent-sh auth list              # show configured providers and their auth status
 ```
 
-Keys stored via `auth` live in `~/.agent-sh/keys.json` (chmod 0600). Resolution order when launching is `settings.json` → `keys.json` → env var, so explicit configuration always wins over the auth store.
+API keys stored via `auth` live in `~/.agent-sh/keys.json` (chmod 0600). Resolution order when launching is `settings.json` → `keys.json` → env var, so explicit configuration always wins over the auth store.
 
 Any provider you declare under `providers` in `settings.json` is also accepted by `auth login <id>`. This lets you keep custom endpoints in version control (id, baseURL, model list) while the key stays in `keys.json` out of the committable file:
 
@@ -156,10 +156,22 @@ agent-sh --api-key dummy --base-url http://localhost:11434/v1 --model gemma4
 
 ### ChatGPT (Codex subscription)
 
+Sign in from the command line with `agent-sh auth login codex`, or run
+`agent-sh auth login` and choose `codex`. Browser sign-in is the default on a
+local machine. Device sign-in is the default over SSH. Pass `--browser` or
+`--device` to bypass that choice. `agent-sh auth list` shows the Codex status.
+`agent-sh auth logout codex` clears the sign-in.
+
+These commands share credentials with the in-session slash commands, which
+remain available:
+
 ```
 /codex-login      # sign in with your ChatGPT account in the browser
 /model gpt-5.5
 ```
+
+Over SSH or on a headless machine, `/codex-login --device` starts device sign-in.
+Open the displayed link on another device and enter the one-time code.
 
 Built in, no API key needed: requests go through your ChatGPT plan's Codex limits. Set `"defaultProvider": "codex"` to make it the default. See [codex-provider](../src/agent/extensions/codex-provider/README.md) for how it works and its settings.
 
