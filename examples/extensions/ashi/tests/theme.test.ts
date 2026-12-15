@@ -11,7 +11,7 @@ const settings = join(home, "settings.json");
 writeFileSync(settings, JSON.stringify({ ashi: { theme: "light" } }));
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
-const { applyLightDiffPalette, theme } = await import("../src/theme.js");
+const { applyDiffPalette, theme } = await import("../src/theme.js");
 const { loadThemePreference } = await import("../src/display-config.js");
 const { reloadSettings } = await import("agent-sh/settings");
 const { computeDiff } = await import("agent-sh/utils/diff.js");
@@ -39,7 +39,7 @@ test("light diffs retain row and inline backgrounds and use dark text", (t) => {
   const dark = renderDiff(diff, opts).join("\n");
   assert.ok(dark.includes("\x1b[97m"));
 
-  applyLightDiffPalette();
+  applyDiffPalette();
   t.after(resetPalette);
   const [header, removed, added] = renderDiff(diff, opts);
   assert.ok(header);
@@ -51,10 +51,39 @@ test("light diffs retain row and inline backgrounds and use dark text", (t) => {
   assert.deepEqual([strip(removed).trimEnd(), strip(added).trimEnd()], ["1 - const n = 1;", "1 + const n = 2;"]);
 });
 
-test("the setting defaults to dark unless explicitly set to light", () => {
-  for (const value of [undefined, "dark", "unknown"]) {
+test("the theme defaults to auto and honors explicit modes", () => {
+  for (const value of [undefined, "auto", "dark", "light", "terminal", "unknown"]) {
     writeFileSync(settings, JSON.stringify({ ashi: { theme: value } }));
     reloadSettings();
-    assert.equal(loadThemePreference(), "dark");
+    assert.equal(loadThemePreference(), value && value !== "unknown" ? value : "auto");
   }
+});
+
+test("terminal mode inherits the canvas and uses ANSI colors in code and diffs", async t => {
+  const styles = await import("../src/theme.js");
+  t.after(() => { styles.setTheme("light"); resetPalette(); });
+  styles.setTheme("terminal");
+  styles.applyDiffPalette();
+  const ansi = styles.theme;
+  assert.equal(ansi.fg("text", "x"), "\x1b[39mx\x1b[39m");
+  assert.equal(ansi.bgCode("userMessageBg"), "\x1b[49m");
+  assert.equal(ansi.fg("success", "x"), "\x1b[32mx\x1b[39m");
+  const code = ansi.highlight("const n = 2;", "typescript");
+  assert.ok(code.includes("\x1b[34mconst"));
+  const lines = renderDiff(computeDiff("const n = 1;\n", "const n = 2;\n"), {
+    width: 60, mode: "unified", syntaxHighlight: false, gutterLine: false,
+  });
+  assert.doesNotMatch(code + lines.join(""), /\x1b\[(38|48);2;/);
+  assert.ok(lines[1].includes("\x1b[7;31m1"));
+  assert.ok(lines[2].includes("\x1b[7;32m2"));
+  assert.ok(lines[2].includes("\x1b[27;49m;"));
+});
+
+test("dark mode leaves the existing shared diff palette intact", async t => {
+  const styles = await import("../src/theme.js");
+  t.after(() => styles.setTheme("light"));
+  const before = { ...palette };
+  styles.setTheme("dark");
+  styles.applyDiffPalette();
+  assert.deepEqual(palette, before);
 });

@@ -84,6 +84,12 @@ const LIGHT_RAW: Partial<Record<ThemeColor, string>> = {
   userMessageText: "ink",
 };
 
+// ANSI colors intentionally defer to the user's configured terminal palette.
+const TERMINAL_FG: Record<string, number> = {
+  cyan: 36, blue: 34, green: 32, red: 31, yellow: 33, accent: 36,
+  gray: 90, dimGray: 90, darkGray: 90,
+};
+
 function resolve(v: string, vars: Record<string, string>): string {
   if (v === "") return "";
   if (v.startsWith("#")) return v;
@@ -113,13 +119,21 @@ class Theme {
   private fgCodes = new Map<ThemeColor, string>();
   private bgCodes = new Map<ThemeColor, string>();
   private syntaxTheme?: SyntaxTheme;
-  constructor(readonly isLight: boolean) {
+  readonly isLight: boolean;
+  constructor(readonly mode: "light" | "dark" | "terminal") {
+    this.isLight = mode === "light";
     for (const k of Object.keys(RAW) as ThemeColor[]) {
-      const hex = isLight ? resolve(LIGHT_RAW[k] ?? RAW[k], LIGHT_VARS) : resolve(RAW[k], VARS);
-      this.fgCodes.set(k, fgAnsi(hex));
-      this.bgCodes.set(k, bgAnsi(hex));
+      if (mode === "terminal") {
+        const role = k === "mdHeading" ? "yellow" : k === "mdLink" ? "blue" : RAW[k];
+        this.fgCodes.set(k, `\x1b[${TERMINAL_FG[role] ?? 39}m`);
+        this.bgCodes.set(k, k === "selectedBg" ? "\x1b[44m" : "\x1b[49m");
+      } else {
+        const hex = this.isLight ? resolve(LIGHT_RAW[k] ?? RAW[k], LIGHT_VARS) : resolve(RAW[k], VARS);
+        this.fgCodes.set(k, fgAnsi(hex));
+        this.bgCodes.set(k, bgAnsi(hex));
+      }
     }
-    if (isLight) {
+    if (this.isLight || mode === "terminal") {
       const color = (role: ThemeColor) => (t: string) => this.fg(role, t);
       const keyword = color("mdLink");
       const builtin = color("accent");
@@ -147,20 +161,26 @@ class Theme {
   strikethrough(text: string): string { return chalk.strikethrough(text); }
 }
 
-export const theme = new Theme(loadThemePreference() === "light");
+const preference = loadThemePreference();
+export let theme = new Theme(preference === "auto" ? "dark" : preference);
 
-/** Apply shared renderer colors only in the ashi CLI process, when opted in. */
-export function applyLightDiffPalette(): void {
-  if (!theme.isLight) return;
-  setPalette({
-    success: fgAnsi(LIGHT_VARS.green),
-    error: fgAnsi(LIGHT_VARS.red),
-    dim: fgAnsi(LIGHT_VARS.dimGray),
-    diffText: fgAnsi(LIGHT_VARS.ink),
-    successBg: bgAnsi("#E0EBD9"),
-    errorBg: bgAnsi("#F2DDDB"),
-    successBgEmph: bgAnsi("#BFD6B8"),
-    errorBgEmph: bgAnsi("#E9BEB9"),
-  });
+export function setTheme(mode: "light" | "dark" | "terminal"): void {
+  theme = new Theme(mode);
 }
 
+/** Apply shared renderer colors only in the ashi CLI process, when opted in. */
+export function applyDiffPalette(): void {
+  if (theme.mode === "light") {
+    setPalette({
+      success: fgAnsi(LIGHT_VARS.green), error: fgAnsi(LIGHT_VARS.red), dim: fgAnsi(LIGHT_VARS.dimGray),
+      diffText: fgAnsi(LIGHT_VARS.ink), successBg: bgAnsi("#E0EBD9"), errorBg: bgAnsi("#F2DDDB"),
+      successBgEmph: bgAnsi("#BFD6B8"), errorBgEmph: bgAnsi("#E9BEB9"),
+    });
+  } else if (theme.mode === "terminal") {
+    // Changed tokens use reverse video. Clear it when the renderer restores the row background.
+    setPalette({
+      success: "\x1b[32m", error: "\x1b[31m", dim: "\x1b[90m", diffText: "\x1b[39m",
+      successBg: "\x1b[27;49m", errorBg: "\x1b[27;49m", successBgEmph: "\x1b[7;32m", errorBgEmph: "\x1b[7;31m",
+    });
+  }
+}

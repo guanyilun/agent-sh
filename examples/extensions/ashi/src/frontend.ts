@@ -52,9 +52,8 @@ function buildDiffRenderer(
   filePath: string,
   boxed = true,
 ): (width: number) => string[] {
-  // Core's default syntax colors target dark terminals. Keep row and inline
-  // diff colors in light mode, but leave the code itself in dark ink.
-  const syntaxHighlight = !theme.isLight;
+  // Core's syntax colors target dark terminals. Other modes use the active diff palette.
+  const syntaxHighlight = theme.mode === "dark";
   return (width) => {
     if (!boxed) {
       // Drop renderDiff's header (lines[0]); file path is already on the call line.
@@ -107,13 +106,13 @@ function renderNewFilePreview(
     const no = String(i + 1).padStart(noW);
     const text = expandTabs(l.text);
     let code = text;
-    if (!theme.isLight) code = highlightLine(text, lang);
+    if (theme.mode === "dark") code = highlightLine(text, lang);
     else if (lang && text.trim()) {
       try { code = theme.highlight(text, lang).replace(/\n$/, ""); }
       catch { /* Show plain code if the language isn't supported. */ }
     }
     if (gutterLine) return `${theme.fg("muted", `${no} │`)} ${code}`;
-    const gutter = theme.isLight ? theme.fg("muted", no) : `\x1b[2m${no}\x1b[22m`;
+    const gutter = theme.mode !== "dark" ? theme.fg("muted", no) : `\x1b[2m${no}\x1b[22m`;
     return `${gutter}  ${code}`;
   });
   if (overflow > 0) body.push(theme.fg("muted", `… ${overflow} more lines`));

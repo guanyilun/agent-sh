@@ -126,18 +126,22 @@ If the LLM call fails or the conversation is too short, falls through to the def
 
 ## Display configuration
 
-For a light terminal profile such as Soft Paper (background `#F2EEE5`, foreground
-`#383831`), merge this into `~/.agent-sh/settings.json` and restart `ashi`:
+The bundled TUI detects a light or dark terminal background at startup. To choose a mode,
+merge the following setting into `~/.agent-sh/settings.json` and restart `ashi`.
 
 ```json
-{ "ashi": { "theme": "light" } }
+{ "ashi": { "theme": "terminal" } }
 ```
 
-This does not change the terminal's own colors. The bundled TUI uses darker text
-and accents, pale message and diff backgrounds, and a light-background syntax
-palette for code blocks and new-file previews. Edited diffs keep their red/green
-row and inline highlights but use plain code text for contrast. Omit `theme` or
-set it to `"dark"` to keep the default dark palette.
+| Mode | Behavior |
+| --- | --- |
+| `auto` (default) | Query the terminal background once with OSC 11 and select the light or dark palette. If no usable reply arrives within 120 ms, use `COLORFGBG` when available, then fall back to dark. |
+| `terminal` | Use the terminal's ANSI colors for accents, code and diffs. Leave message and tool backgrounds transparent. |
+| `light` | Use dark text and accents with pale message and diff backgrounds. |
+| `dark` | Use the original dark palette. |
+
+Explicit modes skip the query. None of the modes changes the terminal's own settings.
+Restart `ashi` to repeat automatic detection after changing the terminal profile.
 
 Per-tool compactness lives under `ashi.display` in `~/.agent-sh/settings.json`:
 

@@ -75,6 +75,8 @@ export function createApp(): App {
   const nodes = createNodes();
   const terminal = new ProcessTerminal();
   const tui = new TUI(terminal);
+  // A slow terminal can reply after the startup query has timed out.
+  tui.addInputListener(data => data.startsWith("\x1b]11;") ? { consume: true } : undefined);
 
   const scrollback = nodes.container();
   const footerSlot = footerContainer(
