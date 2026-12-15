@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 
 /** Public OAuth client of OpenAI's Codex CLI; the same flow pi and others use. */
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -51,14 +52,15 @@ export function describeAccount(creds: Credentials): string {
   return parts.length ? parts.join(", ") : `account ${creds.accountId.slice(0, 8)}…`;
 }
 
-async function requestTokens(params: Record<string, string>, tokenURL: string): Promise<Credentials> {
+async function requestTokens(params: Record<string, string>, tokenURL: string, signal?: AbortSignal, safeErrors = false): Promise<Credentials> {
   const res = await fetch(tokenURL, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: CLIENT_ID, ...params }),
+    signal,
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`token request failed (${res.status})${oauthErrorSuffix(text)}`);
+  if (!res.ok) throw new Error(`token request failed (${res.status})${safeErrors ? "" : oauthErrorSuffix(text)}`);
   const json = JSON.parse(text) as { access_token?: string; refresh_token?: string; expires_in?: number };
   if (!json.access_token || !json.refresh_token || typeof json.expires_in !== "number") {
     throw new Error("token response is missing fields");
@@ -71,6 +73,66 @@ async function requestTokens(params: Record<string, string>, tokenURL: string): 
     expires: Date.now() + json.expires_in * 1000,
     accountId,
   };
+}
+
+/** Authenticate using Codex's device authorization flow. */
+export async function deviceLogin(
+  onCode: (url: string, code: string) => void,
+  signal: AbortSignal,
+  opts: { issuer?: string; timeoutMs?: number } = {},
+): Promise<Credentials> {
+  const issuer = (opts.issuer ?? "https://auth.openai.com").replace(/\/+$/, "");
+  const api = `${issuer}/api/accounts`;
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 15 * 60_000);
+  const active = AbortSignal.any([signal, timeout]);
+  try {
+    active.throwIfAborted();
+    const codeResponse = await fetch(`${api}/deviceauth/usercode`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: CLIENT_ID }),
+      signal: active,
+    });
+    if (codeResponse.status === 404) throw new Error("device login unavailable. Check ChatGPT settings or use /codex-login.");
+    if (!codeResponse.ok) throw new Error(`device authorization request failed (${codeResponse.status})`);
+    const issued = await codeResponse.json() as {
+      device_auth_id?: string; user_code?: string; usercode?: string; interval?: number | string;
+    };
+    const deviceAuthId = issued.device_auth_id;
+    const userCode = issued.user_code ?? issued.usercode;
+    if (!deviceAuthId || !userCode) throw new Error("device authorization response is invalid");
+    const intervalValue = Number(issued.interval);
+    const intervalMs = Number.isFinite(intervalValue) && intervalValue > 0 ? intervalValue * 1000 : 5000;
+    onCode(`${issuer}/codex/device`, userCode);
+
+    while (true) {
+      const poll = await fetch(`${api}/deviceauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ device_auth_id: deviceAuthId, user_code: userCode }),
+        signal: active,
+      });
+      if (poll.ok) {
+        const issuedToken = await poll.json() as { authorization_code?: string; code_verifier?: string };
+        const { authorization_code: code, code_verifier } = issuedToken;
+        if (!code || !code_verifier) throw new Error("device authorization response is invalid");
+        return await requestTokens({
+          grant_type: "authorization_code", code, code_verifier,
+          redirect_uri: `${issuer}/deviceauth/callback`,
+        }, `${issuer}/oauth/token`, active, true);
+      }
+      if (poll.status !== 403 && poll.status !== 404) {
+        throw new Error(`device authorization polling failed (${poll.status})`);
+      }
+      await poll.arrayBuffer();
+      await delay(intervalMs, undefined, { signal: active });
+    }
+  } catch (err) {
+    if (signal.aborted) throw new LoginCancelled();
+    if (timeout.aborted) throw new Error("device authorization timed out. Run /codex-login --device again.");
+    if (err instanceof SyntaxError) throw new Error("device authorization response is invalid");
+    throw err;
+  }
 }
 
 function oauthErrorSuffix(text: string): string {
