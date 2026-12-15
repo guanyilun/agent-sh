@@ -40,6 +40,27 @@ If device login is disabled, check your ChatGPT security settings or ask your wo
 
 If port 1455 is busy (for example, another sign-in is open), finish signing in in the browser. Then copy the final URL from the address bar and run `/codex-login <url>`.
 
+## Multiple accounts
+
+Your existing sign-in is the `default` profile. Give each additional account a distinct name. Use up to 64 lowercase letters, digits, hyphens or underscores, starting with a letter or digit.
+
+```bash
+agent-sh auth login codex --profile work
+agent-sh auth login codex --profile personal --device
+agent-sh auth list
+agent-sh auth use codex work
+agent-sh --provider codex --profile personal
+agent-sh auth logout codex --profile personal
+```
+
+A successful CLI login selects that profile for new sessions. `auth list` marks the selection with `*`. Without a name, CLI login and logout target the selected profile. Logging out leaves it signed out until you sign in again or select another profile. You can renew the same account, but signing a different account into an occupied profile requires logging out of that profile first.
+
+Running sessions keep their profile when another terminal changes the selection. Use `--profile` to override it for a single launch, including `agent-sh run`. Inside ash, `/codex-status` shows the current profile and `/codex-switch` lists available profiles. `/codex-switch work` changes this session only. Requests already in flight finish on their original account.
+
+**Profiles share history, settings and extensions.** Switching within a conversation can send earlier messages to the new account. Start a fresh session when moving between organizations. Use separate `AGENT_SH_HOME` directories if you also need separate histories and settings.
+
+The default credentials stay in `codex-provider/auth.json`. Each additional profile has its own `codex-provider/profiles/<name>.json` and refresh lock. Only the selected name is stored in `codex-provider/active.json`.
+
 ## How it works
 
 ```
@@ -50,7 +71,7 @@ ash (OpenAI SDK, Chat Completions)
 
 - **Translation** (`translate.ts`): converts chat messages, tools and images to a Responses `input`. The Responses SSE stream comes back as chat chunks: content, `reasoning` for the thinking display, tool calls and usage (including cached tokens).
 - **Reasoning continuity**: requests use `store: false`. Each encrypted reasoning item comes back to ash as a `reasoning_details` entry. ash echoes it on the next turn because the models are registered with `echoReasoning: true`, and the proxy converts it back into a reasoning input item. That way the model keeps its reasoning across tool calls.
-- **Auth** (`auth.ts`): the same PKCE flow as the Codex CLI. Tokens are stored in `~/.agent-sh/codex-provider/auth.json` (mode 0600) and refreshed shortly before they expire. Refresh tokens rotate, so refreshes take a lock file and re-read the store, which lets several agent-sh processes share one sign-in. On an upstream 401, the proxy refreshes once and retries.
+- **Auth** (`auth.ts`): the same PKCE flow as the Codex CLI. Tokens are stored per profile (mode 0600) and refreshed shortly before they expire. Refresh tokens rotate, so refreshes take a lock file and re-read the store, which lets several agent-sh processes share one sign-in. On an upstream 401, the proxy refreshes once and retries.
 - **Models** (`models.ts`): the list comes from the Codex client's `~/.codex/models_cache.json` when it exists. Otherwise it falls back to a static list.
 
 codex-provider signs in on its own. It never reads or refreshes the Codex app's `~/.codex/auth.json`, so it can't sign the Codex app out.

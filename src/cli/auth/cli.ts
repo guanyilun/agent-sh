@@ -18,12 +18,28 @@ export async function runAuth(args: string[]): Promise<void> {
     printHelp();
     return;
   }
-  if (sub === "login") {
-    await runLogin(args.slice(1));
-    return;
-  }
-  if (sub === "logout") {
-    runLogout(args[1]);
+  if (sub === "login" || sub === "logout" || sub === "use") {
+    try {
+      const rest = args.slice(1);
+      if (sub === "use") {
+        const profiles = findProviderById(rest[0] ?? "")?.auth?.profiles;
+        if (!profiles || rest.length !== 2) throw new Error("Usage: agent-sh auth use <provider> <profile>");
+        profiles.use(rest[1]!);
+        console.log(`Using ${rest[0]} profile "${rest[1]}" for new sessions.`);
+        return;
+      }
+      const index = rest.indexOf("--profile");
+      const profile = index < 0 ? undefined : rest.splice(index, 2)[1];
+      if (index >= 0 && (!profile || profile.startsWith("-"))) throw new Error("--profile requires a name");
+      if (sub === "login") await runLogin(rest, profile);
+      else {
+        if (rest.length !== 1 || rest[0]!.startsWith("-")) throw new Error("Usage: agent-sh auth logout <provider> [--profile name]");
+        runLogout(rest[0]!, profile);
+      }
+    } catch (err) {
+      console.error(`agent-sh auth: ${(err as Error).message}`);
+      process.exit(1);
+    }
     return;
   }
   if (sub === "list" || sub === "ls" || sub === "status") {
@@ -40,9 +56,10 @@ function printHelp(): void {
   console.log(
     `agent-sh auth — manage provider credentials\n\n` +
     `Usage:\n` +
-    `  agent-sh auth login [provider] [--browser|--device]\n` +
+    `  agent-sh auth login [provider] [--profile name] [--browser|--device]\n` +
     `                                  Sign in or store an API key\n` +
-    `  agent-sh auth logout <provider>  Sign out or remove a stored key\n` +
+    `  agent-sh auth logout <provider> [--profile name]\n` +
+    `  agent-sh auth use <provider> <profile>  Select a profile for new sessions\n` +
     `  agent-sh auth list               Show provider authentication status\n\n` +
     `Built-in providers: ${builtins}\n` +
     `Custom providers declared in settings.json are also accepted by id.\n\n` +
@@ -51,7 +68,7 @@ function printHelp(): void {
   );
 }
 
-async function runLogin(loginArgs: string[]): Promise<void> {
+async function runLogin(loginArgs: string[], profile?: string): Promise<void> {
   const modes = loginArgs.filter((arg) => arg === "--browser" || arg === "--device");
   const unknownFlags = loginArgs.filter((arg) => arg.startsWith("--") && arg !== "--browser" && arg !== "--device");
   if (unknownFlags.length || modes.length > 1) {
@@ -60,7 +77,7 @@ async function runLogin(loginArgs: string[]): Promise<void> {
   }
   const providerArgs = loginArgs.filter((arg) => !arg.startsWith("--"));
   if (providerArgs.length > 1) {
-    console.error("Usage: agent-sh auth login [provider] [--browser|--device]");
+    console.error("Usage: agent-sh auth login [provider] [--profile name] [--browser|--device]");
     process.exit(1);
   }
   const providerArg = providerArgs[0];
@@ -84,6 +101,7 @@ async function runLogin(loginArgs: string[]): Promise<void> {
   }
   if (!provider) process.exit(1);
 
+  if (profile && !provider.auth?.profiles) throw new Error("Provider does not support profiles");
   if (provider.auth) {
     const methods = provider.auth.methods;
     let method = modes[0] === "--browser" ? "browser" : modes[0] === "--device" ? "device" : "";
@@ -109,15 +127,8 @@ async function runLogin(loginArgs: string[]): Promise<void> {
         process.exit(1);
       }
     }
-    try {
-      const message = await provider.auth.login(method, {
-        info: (text) => console.log(text),
-      });
-      console.log(`${p.success}✓${p.reset} ${message || `Signed in to ${provider.label}.`}`);
-    } catch (err) {
-      console.error(`agent-sh auth: ${err instanceof Error ? err.message : String(err)}`);
-      process.exit(1);
-    }
+    const message = await provider.auth.login(method, { info: console.log }, profile);
+    console.log(`${p.success}✓${p.reset} ${message}`);
     return;
   }
   if (modes.length) {
@@ -150,21 +161,13 @@ async function runLogin(loginArgs: string[]): Promise<void> {
   }
 }
 
-function runLogout(providerArg: string | undefined): void {
-  if (!providerArg) {
-    console.error("Usage: agent-sh auth logout <provider>");
-    process.exit(1);
-  }
+function runLogout(providerArg: string, profile?: string): void {
   const id = providerArg.toLowerCase();
   const provider = findProviderById(id);
+  if (profile && !provider?.auth?.profiles) throw new Error("Provider does not support profiles");
   if (provider?.auth) {
-    try {
-      provider.auth.logout();
-      console.log(`${p.success}✓${p.reset} Signed out of ${provider.label}.`);
-    } catch (err) {
-      console.error(`agent-sh auth: ${err instanceof Error ? err.message : String(err)}`);
-      process.exit(1);
-    }
+    provider.auth.logout(profile);
+    console.log(`${p.success}✓${p.reset} Signed out of ${provider.label}${profile ? " (" + profile + ")" : ""}.`);
     return;
   }
   const keys = { ...loadKeysFile() };
@@ -182,6 +185,13 @@ async function runList(): Promise<void> {
   console.log("Provider authentication status:\n");
   const idWidth = Math.max(...providers.map((p) => p.id.length));
   for (const info of providers) {
+    if (info.auth?.profiles) {
+      for (const entry of info.auth.profiles.list()) {
+        const status = entry.account ? "signed in as " + entry.account : "not configured";
+        console.log(`  ${entry.active ? "*" : " "} ${info.id.padEnd(idWidth)}  ${entry.name}  (${status})`);
+      }
+      continue;
+    }
     const status = info.auth?.status();
     const resolved = info.auth ? null : resolveApiKey(info.id);
     const padded = info.id.padEnd(idWidth);

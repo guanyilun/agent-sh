@@ -1,8 +1,8 @@
 /** codex-provider: ChatGPT (Codex) subscription as an ash provider via a loopback proxy. See README.md. */
 import * as crypto from "node:crypto";
-import * as path from "node:path";
+import { CodexProfiles } from "./profiles.js";
 import type { ExtensionContext } from "../../../shell/host-types.js";
-import { beginLogin, describeAccount, deviceLogin, LoginCancelled, openBrowser, TokenStore, type PendingLogin } from "./auth.js";
+import { beginLogin, describeAccount, deviceLogin, LoginCancelled, openBrowser, type Credentials, type PendingLogin } from "./auth.js";
 import { resolveModels } from "./models.js";
 import { SESSION_HEADER, startProxy, type Proxy } from "./proxy.js";
 
@@ -22,7 +22,12 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
     headersTimeoutMs: 10 * 60_000,
     idleTimeoutMs: 30 * 60_000,
   });
-  const store = new TokenStore(path.join(ctx.getStoragePath("codex-provider"), "auth.json"));
+  const profiles = new CodexProfiles(ctx.getStoragePath("codex-provider"));
+  const override = ctx.call?.("config:get-app-config")?.profile as string | undefined;
+  let profile = override ?? profiles.active();
+  let store = profiles.store(profile);
+  let accountId = store.load()?.accountId;
+  if (override && !accountId) throw new Error(`Codex profile "${profile}" is not signed in.`);
   const secret = crypto.randomBytes(24).toString("hex");
 
   const id = config.providerId;
@@ -43,8 +48,18 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
       secret,
       upstreamURL: config.upstreamURL,
       originator: config.originator,
-      getCredentials: () => store.getValid(),
-      refreshCredentials: (stale) => store.refresh(stale),
+      credentialsForRequest() {
+        const pinned = store;
+        const expected = accountId;
+        const check = (creds: Credentials | null) => {
+          if (creds && creds.accountId !== expected) throw new Error("Profile account changed. Select it again with /codex-switch.");
+          return creds;
+        };
+        return {
+          getCredentials: () => pinned.getValid().then(check),
+          refreshCredentials: stale => pinned.refresh(stale).then(check),
+        };
+      },
       credentialsTimeoutMs: config.credentialsTimeoutMs,
       headersTimeoutMs: config.headersTimeoutMs,
       idleTimeoutMs: config.idleTimeoutMs,
@@ -58,7 +73,7 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
       supportsReasoningEffort: true,
     }));
   };
-  if (store.load()) await ensureProxy();
+  if (accountId) await ensureProxy();
 
   const info = (message: string) => ctx.bus.emit("ui:info", { message });
   const error = (message: string) => ctx.bus.emit("ui:error", { message });
@@ -110,7 +125,8 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
     // Keep the command prompt available for a pasted redirect, a retry or logout.
     result.then(async (creds) => {
       if (signal.aborted) return;
-      store.save(creds);
+      profiles.save(profile, creds);
+      accountId = creds.accountId;
       await ensureProxy();
       if (!signal.aborted) info(`codex-login: signed in (${describeAccount(creds)}). Provider "${id}" is ready.`);
     }).catch((err) => {
@@ -123,7 +139,26 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
   ctx.registerCommand("codex-logout", "Forget the stored ChatGPT sign-in", () => {
     cancelLogin();
     store.clear();
+    accountId = undefined;
     info("codex-logout: signed out. Codex requests will fail until /codex-login.");
+  });
+
+  ctx.registerCommand("codex-switch", "Switch this session to another Codex profile", async (args: string) => {
+    const name = args.trim();
+    if (!name) return info(`Current profile: ${profile}. Signed in: ${profiles.names().join(", ") || "none"}. Use /codex-switch <name>.`);
+    try {
+      const next = profiles.store(name);
+      const creds = next.load();
+      if (!creds) return error(`Profile "${name}" is not signed in.`);
+      cancelLogin();
+      profile = name;
+      store = next;
+      accountId = creds.accountId;
+      await ensureProxy();
+      info(`Using Codex profile "${name}" (${describeAccount(creds)}) for this session. Existing conversation history is retained.`);
+    } catch (err) {
+      error(`codex-switch: ${(err as Error).message}`);
+    }
   });
 
   ctx.registerCommand("codex-status", "Show ChatGPT sign-in and Codex provider status", () => {
@@ -132,6 +167,6 @@ export default async function activate(ctx: ExtensionContext): Promise<void> {
       ? `signed in (${describeAccount(creds)}); access token ${creds.expires > Date.now() ? "valid until" : "expired at"} `
         + `${new Date(creds.expires).toLocaleString()}, refreshed automatically`
       : "not signed in. Run /codex-login";
-    info(`codex-status: ${account}\n  provider "${id}" → ${proxy?.baseURL ?? "not started"}\n  models: ${models.map((m) => m.id).join(", ")}`);
+    info(`codex-status: profile "${profile}", ${account}\n  provider "${id}" → ${proxy?.baseURL ?? "not started"}\n  models: ${models.map((m) => m.id).join(", ")}`);
   });
 }

@@ -11,9 +11,10 @@ Usage: agent-sh [options]
                                           --dev links the extension against the running host's core (local development)
        agent-sh uninstall <name>          Remove an installed extension
        agent-sh list                      List installed extensions
-       agent-sh auth login [provider] [--browser|--device]
+       agent-sh auth login [provider] [--profile name] [--browser|--device]
                                           Sign in or store an API key
-       agent-sh auth logout <provider>    Sign out or remove a stored key
+       agent-sh auth logout <provider> [--profile name]
+       agent-sh auth use <provider> <profile>  Select a profile for new sessions
        agent-sh auth list                 Show configured providers
        agent-sh run <file> [--dry-run] [--resume [id]] [args...]
                                           Run a workflow file headless, with the setup it declares in \`config\`
@@ -21,6 +22,7 @@ Usage: agent-sh [options]
        agent-sh run --status [id]         Show a workflow run's subagents: queued, working, done (newest run if no id)
 
 Provider Profiles:
+  --profile <name>    Use a Codex profile for this session only
   --provider <name>   Use a provider from ~/.agent-sh/settings.json
   --model <name>      Override default model
 
@@ -75,6 +77,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   let model: string | undefined;
   let extensions: string[] | undefined;
   let provider: string | undefined;
+  let profile: string | undefined;
   let backend: string | undefined;
   let shell = env.SHELL || "/bin/bash";
 
@@ -92,6 +95,10 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
       apiKey = argv[++i]!;
     } else if (arg === "--base-url" && argv[i + 1]) {
       baseURL = argv[++i]!;
+    } else if (arg === "--profile" || arg.startsWith("--profile=")) {
+      if (profile) throw new Error("Specify --profile only once");
+      profile = arg === "--profile" ? argv[++i] : arg.slice("--profile=".length);
+      if (!profile || profile.startsWith("-")) throw new Error("--profile requires a name");
     } else if (arg === "--provider" && argv[i + 1]) {
       provider = argv[++i]!;
     } else if (arg === "--backend" && argv[i + 1]) {
@@ -124,5 +131,5 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     }
   }
 
-  return { shell, model, extensions, apiKey, baseURL, provider, backend, print, output, noStdin };
+  return { shell, model, extensions, apiKey, baseURL, provider, profile, backend, print, output, noStdin };
 }

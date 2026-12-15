@@ -15,13 +15,15 @@ import {
 /** ash → proxy header carrying the session id (see requestHeaders hook). */
 export const SESSION_HEADER = "x-agent-sh-session";
 
-export interface ProxyOptions {
+interface CredentialSource {
+  getCredentials: () => Promise<Credentials | null>;
+  refreshCredentials: (staleAccess: string) => Promise<Credentials | null>;
+}
+
+export type ProxyOptions = (CredentialSource | { credentialsForRequest(): CredentialSource }) & {
   secret: string;
   upstreamURL: string;
   originator: string;
-  getCredentials: () => Promise<Credentials | null>;
-  /** Refresh after the upstream rejected `staleAccess`. */
-  refreshCredentials: (staleAccess: string) => Promise<Credentials | null>;
   /** Transport limits; progress means upstream bytes, not downstream heartbeats. */
   credentialsTimeoutMs?: number;
   /** Includes request upload and upstream queuing, not just connection setup. */
@@ -69,6 +71,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, opts:
     return sendError(res, 404, `Not found: ${req.method} ${pathname}`);
   }
 
+  // A switch during a request must not move its 401 retry to a different account.
+  const source = "credentialsForRequest" in opts ? opts.credentialsForRequest() : opts;
   const chat = JSON.parse(await readBody(req)) as ChatRequest;
   if (res.destroyed) return;
   const sessionId = headerValue(req, SESSION_HEADER);
@@ -93,7 +97,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, opts:
     armDeadline(opts.credentialsTimeoutMs!, "waiting for credentials");
     let creds: Credentials | null;
     try {
-      creds = await waitForCredentials(() => opts.getCredentials(), abort.signal);
+      creds = await waitForCredentials(() => source.getCredentials(), abort.signal);
     } catch (err) {
       if (abort.signal.aborted) throw abort.signal.reason;
       return sendError(res, 401, `ChatGPT sign-in could not be refreshed (${errorText(err)}). Run /codex-login.`);
@@ -120,7 +124,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, opts:
       armDeadline(opts.credentialsTimeoutMs!, "waiting for refreshed credentials");
       try {
         const staleAccess = creds.access;
-        creds = await waitForCredentials(() => opts.refreshCredentials(staleAccess), abort.signal);
+        creds = await waitForCredentials(() => source.refreshCredentials(staleAccess), abort.signal);
       } catch (err) {
         if (abort.signal.aborted) throw abort.signal.reason;
         return sendError(res, 401, `ChatGPT sign-in could not be refreshed (${errorText(err)}). Run /codex-login.`);

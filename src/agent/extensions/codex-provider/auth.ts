@@ -192,6 +192,10 @@ export class TokenStore {
       if (!current) return null;
       if (current.access !== staleAccess && current.expires - Date.now() > REFRESH_MARGIN_MS) return current;
       const next = await requestTokens({ grant_type: "refresh_token", refresh_token: current.refresh }, this.tokenURL);
+      // Another terminal can log out or sign in while the refresh is on the wire.
+      const latest = this.load();
+      if (!latest || latest.refresh !== current.refresh) return latest;
+      if (next.accountId !== current.accountId) throw new Error("refresh returned a different ChatGPT account");
       this.save(next);
       return next;
     } finally {

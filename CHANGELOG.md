@@ -10,6 +10,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- Named Codex profiles with independent sign-ins, `auth use`, a per-session `--profile` override and `/codex-switch`.
 - `/codex-login --device` lets you sign in to ChatGPT over SSH or on a headless machine.
 - `agent-sh auth login codex` signs in to a ChatGPT subscription from the CLI.
   `auth list` and `auth logout codex` manage that shared sign-in. Browser or

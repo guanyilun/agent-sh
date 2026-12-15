@@ -156,3 +156,13 @@ test("resolveModels: per-model reasoning levels come from the cache, without cli
   assert.deepEqual(luna!.reasoningLevels, ["low", "high"]);
   assert.equal(plain!.reasoningLevels, undefined);
 });
+
+test("logout during token refresh does not restore a signed-out profile", async t => {
+  const store = storeWith(expiring(), "logout-during-refresh");
+  t.mock.method(globalThis, "fetch", async () => {
+    store.clear();
+    return Response.json({ access_token: jwt("refreshed"), refresh_token: "new", expires_in: 3600 });
+  });
+  assert.equal(await store.getValid(), null);
+  assert.equal(store.load(), null);
+});

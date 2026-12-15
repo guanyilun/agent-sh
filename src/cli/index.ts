@@ -6,7 +6,7 @@ import { palette as p } from "../utils/palette.js";
 import activateRollingHistory from "../agent/extensions/rolling-history/index.js";
 import { getSettings } from "../core/settings.js";
 import { dispatchSubcommand } from "./subcommands.js";
-import { anyProviderConfigured, KNOWN_PROVIDERS } from "./auth/keys.js";
+import { anyProviderConfigured, authProviders, KNOWN_PROVIDERS } from "./auth/keys.js";
 import { clearOpost } from "../utils/tty.js";
 import { parseArgs } from "./args.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
@@ -38,6 +38,12 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const config = parseArgs(runArgs ? runArgs.cli : rawArgs);
+  if (config.profile) {
+    const provider = authProviders().find(p => p.auth?.profiles && (!config.provider || p.id === config.provider));
+    if (!provider || config.apiKey || config.baseURL) throw new Error("--profile requires a profile-enabled provider without inline credentials");
+    if (!provider.auth!.status(config.profile)) throw new Error(`Profile "${config.profile}" is not signed in.`);
+    config.provider = provider.id;
+  }
   const headless = config.print !== undefined || runArgs !== undefined;
 
   // Headless runs spawn no shell, so they're safe inside an agent-sh session.

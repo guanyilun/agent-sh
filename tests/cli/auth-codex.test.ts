@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -175,4 +177,105 @@ test("browser flag handles a callback and lets Codex alone pass the startup chec
   assert.equal(check(), "true");
   writeFileSync(join(home, "settings.json"), JSON.stringify({ disabledBuiltins: ["codex-provider"] }));
   assert.equal(check(), "false");
+});
+
+test("Codex profiles keep legacy credentials, select the active profile, and log out independently", async () => {
+  const home = freshHome();
+  try {
+    const fixture = installFetchFixture(home);
+    const legacy = await runCli(["auth", "login", "codex", "--device"], home, fixture);
+    assert.equal(legacy.code, 0, `${legacy.stdout}\n${legacy.stderr}`);
+    const defaultPath = join(home, "codex-provider", "auth.json");
+    assert.ok(existsSync(defaultPath));
+
+    const login = await runCli(["auth", "login", "codex", "--profile", "work", "--device"], home, fixture);
+    assert.equal(login.code, 0, `${login.stdout}\n${login.stderr}`);
+    const workPath = join(home, "codex-provider", "profiles", "work.json");
+    assert.ok(existsSync(workPath), "work credentials should be stored separately");
+    assert.ok(existsSync(defaultPath), "profile login should preserve default credentials");
+
+    const use = await runCli(["auth", "use", "codex", "work"], home, fixture);
+    assert.equal(use.code, 0, `${use.stdout}\n${use.stderr}`);
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(home, "codex-provider", "active.json"), "utf8")),
+      { profile: "work" },
+    );
+
+    const list = await runCli(["auth", "list"], home, fixture);
+    assert.equal(list.code, 0, list.stderr);
+    assert.match(list.stdout, /\*.*work|work.*\*/i);
+
+    const logout = await runCli(["auth", "logout", "codex", "--profile", "work"], home, fixture);
+    assert.equal(logout.code, 0, `${logout.stdout}\n${logout.stderr}`);
+    assert.equal(existsSync(workPath), false);
+    assert.ok(existsSync(defaultPath), "profile logout should preserve default credentials");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("Codex profiles reject invalid names and switches without clobbering existing credentials", async () => {
+  const home = freshHome();
+  try {
+    const fixture = installFetchFixture(home);
+    const invalid = await runCli(["auth", "login", "codex", "--profile", "../bad", "--device"], home, fixture);
+    assert.equal(invalid.code, 1);
+    assert.match(invalid.stderr, /invalid|profile|name|usage/i);
+
+    const unknown = await runCli(["auth", "login", "codex", "--profile", "work", "--unknown", "--device"], home, fixture);
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.stderr, /unknown|invalid|usage|flag|option/i);
+
+    const login = await runCli(["auth", "login", "codex", "--profile", "work", "--device"], home, fixture);
+    assert.equal(login.code, 0, `${login.stdout}\n${login.stderr}`);
+    const workPath = join(home, "codex-provider", "profiles", "work.json");
+    const original = readFileSync(workPath, "utf8");
+
+    writeFileSync(fixture, FIXTURE.replace("acct-cli-test", "another-account"));
+    const duplicate = await runCli(["auth", "login", "codex", "--profile", "work", "--device"], home, fixture);
+    assert.notEqual(duplicate.code, 0);
+    assert.equal(readFileSync(workPath, "utf8"), original, "an existing profile must not be clobbered");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("headless --profile selects the requested account for one launch only", async t => {
+  const home = freshHome();
+  const accounts: string[] = [];
+  const server = createServer((req, res) => {
+    req.resume();
+    accounts.push(String(req.headers["chatgpt-account-id"]));
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const event of [
+      { type: "response.output_text.delta", delta: "OK" },
+      { type: "response.completed", response: { status: "completed" } },
+    ]) res.write("data: " + JSON.stringify(event) + "\n\n");
+    res.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const fixture = installFetchFixture(home);
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  writeFileSync(join(home, "settings.json"), JSON.stringify({
+    "codex-provider": { upstreamURL: "http://127.0.0.1:" + address.port, models: ["test"] },
+  }));
+  for (const name of ["work", "personal"]) {
+    writeFileSync(fixture, FIXTURE.replace("acct-cli-test", name));
+    const login = await runCli(["auth", "login", "codex", "--device", "--profile", name], home, fixture);
+    assert.equal(login.code, 0, login.stderr);
+  }
+  for (const options of [["--provider", "codex", "--profile", "work"], []]) {
+    const result = await runCli([...options, "-p", "test", "--no-stdin"], home);
+    assert.equal(result.code, 0, result.stderr);
+  }
+  const unknown = await runCli(["--profile", "missing", "-p", "test", "--no-stdin"], home);
+  assert.equal(unknown.code, 1);
+  assert.deepEqual(accounts, ["work", "personal"]);
 });

@@ -1,8 +1,8 @@
-import * as fs from "node:fs";
+import { CodexProfiles } from "./profiles.js";
 import * as path from "node:path";
 import { CONFIG_DIR, getExtensionSettings } from "../../../core/settings.js";
 import type { ProviderAuthInfo } from "../../../cli/auth/keys.js";
-import { beginLogin, describeAccount, deviceLogin, openBrowser, TokenStore } from "./auth.js";
+import { beginLogin, describeAccount, deviceLogin, openBrowser } from "./auth.js";
 
 /** Available before sign-in, without starting ash or the inference proxy. */
 export function codexAuth(): ProviderAuthInfo {
@@ -10,7 +10,7 @@ export function codexAuth(): ProviderAuthInfo {
     providerId: "codex", originator: "agent-sh",
   });
   const dir = path.join(CONFIG_DIR, "codex-provider");
-  const store = new TokenStore(path.join(dir, "auth.json"));
+  const profiles = new CodexProfiles(dir);
   return {
     id: providerId,
     label: "ChatGPT subscription",
@@ -19,21 +19,32 @@ export function codexAuth(): ProviderAuthInfo {
         { id: "browser", label: "Open browser" },
         { id: "device", label: "Use device code (SSH or headless)" },
       ],
-      status() {
-        const creds = store.load();
-        return creds ? `signed in as ${describeAccount(creds)}` : null;
+      profiles: {
+        list() {
+          const active = profiles.active();
+          return [...new Set([active, ...profiles.names()])].map(name => {
+            const creds = profiles.store(name).load();
+            return { name, active: name === active, account: creds ? describeAccount(creds) : null };
+          });
+        },
+        use(name) { profiles.use(name); },
       },
-      logout() { store.clear(); },
-      async login(method, ui) {
+      status(name = profiles.active()) {
+        const creds = profiles.store(name).load();
+        return creds ? `signed in as ${describeAccount(creds)} (${name})` : null;
+      },
+      logout(name = profiles.active()) { profiles.store(name).clear(); },
+      async login(method, ui, name = profiles.active()) {
+        profiles.store(name); // Validate before sending an authorization request.
         const creds = method === "device"
           ? await deviceLogin((url, code) => {
             ui.info(`Open ${url}\n\nEnter this one-time code within 15 minutes:\n\n    ${code}\n\n`
               + "Only enter a code you requested. Never share it.\nWaiting for authorization…");
           }, new AbortController().signal)
           : await browserLogin(originator, ui.info);
-        fs.mkdirSync(dir, { recursive: true });
-        store.save(creds);
-        return `Signed in as ${describeAccount(creds)}`;
+        profiles.save(name, creds);
+        profiles.use(name);
+        return `Signed in as ${describeAccount(creds)} (profile ${name})`;
       },
     },
   };
