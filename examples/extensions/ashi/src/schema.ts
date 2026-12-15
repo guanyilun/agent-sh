@@ -1,6 +1,6 @@
 import { theme } from "./theme.js";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { highlight, supportsLanguage } from "cli-highlight";
+import { supportsLanguage } from "cli-highlight";
 import type { ThemeColor } from "./theme.js";
 import type { ToolEntryConfig } from "./display-config.js";
 
@@ -116,7 +116,7 @@ function styleSegment(seg: Segment): string {
   if (typeof seg === "string") return seg;
   let text = seg.text;
   if (seg.highlight && supportsLanguage(seg.highlight)) {
-    try { text = highlight(text, { language: seg.highlight, ignoreIllegals: true }); }
+    try { text = theme.highlight(text, seg.highlight); }
     catch {}
   }
   const s = seg.style;
@@ -164,7 +164,7 @@ export function renderBody(body: Body, env: Env, diff: DiffSlot): string {
       return segmentsToString(body.segments);
     case "code": {
       if (body.lang && supportsLanguage(body.lang)) {
-        try { return highlight(body.text, { language: body.lang, ignoreIllegals: true }); }
+        try { return theme.highlight(body.text, body.lang); }
         catch {}
       }
       return body.text;

@@ -1,4 +1,4 @@
-import { highlight, supportsLanguage } from "cli-highlight";
+import { supportsLanguage } from "cli-highlight";
 import type { EditorTheme, MarkdownTheme, SelectListTheme } from "@earendil-works/pi-tui";
 import { theme } from "../../theme.js";
 
@@ -22,7 +22,7 @@ export function markdownTheme(): MarkdownTheme {
       const validLang = lang && supportsLanguage(lang) ? lang : undefined;
       if (!validLang) return src.split("\n").map((l) => theme.fg("mdCodeBlock", l));
       try {
-        return highlight(src, { language: validLang, ignoreIllegals: true }).split("\n");
+        return theme.highlight(src, validLang).split("\n");
       } catch {
         return src.split("\n").map((l) => theme.fg("mdCodeBlock", l));
       }

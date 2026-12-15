@@ -52,6 +52,8 @@ function buildDiffRenderer(
   filePath: string,
   boxed = true,
 ): (width: number) => string[] {
+  // Core's syntax colors target dark terminals. Other modes use the active diff palette.
+  const syntaxHighlight = theme.mode === "dark";
   return (width) => {
     if (!boxed) {
       // Drop renderDiff's header (lines[0]); file path is already on the call line.
@@ -59,7 +61,7 @@ function buildDiffRenderer(
       const inner = diff.isNewFile
         ? renderNewFilePreview(diff, 30, filePath, false)
         : renderDiff(diff, {
-            width: contentW, filePath, trueColor: true, maxLines: Number.MAX_SAFE_INTEGER, mode: "unified", gutterLine: false,
+            width: contentW, filePath, trueColor: true, syntaxHighlight, maxLines: Number.MAX_SAFE_INTEGER, mode: "unified", gutterLine: false,
           }).slice(1);
       return trimBlankEdges(inner);
     }
@@ -69,7 +71,7 @@ function buildDiffRenderer(
       ? renderNewFilePreview(diff, 30, filePath)
       : ((): string[] => {
           const lines = renderDiff(diff, {
-            width: contentW, filePath, trueColor: true, maxLines: Number.MAX_SAFE_INTEGER, mode: "unified",
+            width: contentW, filePath, trueColor: true, syntaxHighlight, maxLines: Number.MAX_SAFE_INTEGER, mode: "unified",
           });
           return lines.length > 1 ? ["", ...lines.slice(1), ""] : lines;
         })();
@@ -102,8 +104,16 @@ function renderNewFilePreview(
   const lang = detectLanguage(filePath);
   const body = shown.map((l, i) => {
     const no = String(i + 1).padStart(noW);
-    const code = highlightLine(expandTabs(l.text), lang);
-    return gutterLine ? `${theme.fg("muted", `${no} │`)} ${code}` : `\x1b[2m${no}\x1b[22m  ${code}`;
+    const text = expandTabs(l.text);
+    let code = text;
+    if (theme.mode === "dark") code = highlightLine(text, lang);
+    else if (lang && text.trim()) {
+      try { code = theme.highlight(text, lang).replace(/\n$/, ""); }
+      catch { /* Show plain code if the language isn't supported. */ }
+    }
+    if (gutterLine) return `${theme.fg("muted", `${no} │`)} ${code}`;
+    const gutter = theme.mode !== "dark" ? theme.fg("muted", no) : `\x1b[2m${no}\x1b[22m`;
+    return `${gutter}  ${code}`;
   });
   if (overflow > 0) body.push(theme.fg("muted", `… ${overflow} more lines`));
   return ["", ...body, ""];

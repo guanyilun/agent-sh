@@ -36,8 +36,9 @@ import { registerDefaultSchemaRenderers } from "./default-schema-renderers.js";
 import { createPiTuiRenderer } from "./renderers/pi-tui/index.js";
 import { registerInlineImage, supportsInlineImages } from "./renderers/pi-tui/inline-image.js";
 import type { Renderer } from "./renderer.js";
-import { loadRendererPreference } from "./display-config.js";
-import { applyOutputMode } from "./terminal-mode.js";
+import { loadRendererPreference, loadThemePreference } from "./display-config.js";
+import { applyDiffPalette, setTheme } from "./theme.js";
+import { applyOutputMode, detectBackground } from "./terminal-mode.js";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -236,6 +237,9 @@ async function main(): Promise<void> {
     );
     process.exit(1);
   }
+  const preference = loadThemePreference();
+  if (preference === "auto" && rendererName === "pi-tui") setTheme(await detectBackground());
+  applyDiffPalette();
   const renderer = ctx.call(rendererKey) as Renderer;
   applyOutputMode(renderer.capabilities.rawOutput);
   registerRenderDefaults(ctx, renderer);

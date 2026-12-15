@@ -126,6 +126,23 @@ If the LLM call fails or the conversation is too short, falls through to the def
 
 ## Display configuration
 
+The bundled TUI detects a light or dark terminal background at startup. To choose a mode,
+merge the following setting into `~/.agent-sh/settings.json` and restart `ashi`.
+
+```json
+{ "ashi": { "theme": "terminal" } }
+```
+
+| Mode | Behavior |
+| --- | --- |
+| `auto` (default) | Query the terminal background once with OSC 11 and select the light or dark palette. If no usable reply arrives within 120 ms, use `COLORFGBG` when available, then fall back to dark. |
+| `terminal` | Use the terminal's ANSI colors for accents, code and diffs. Leave message and tool backgrounds transparent. |
+| `light` | Use dark text and accents with pale message and diff backgrounds. |
+| `dark` | Use the original dark palette. |
+
+Explicit modes skip the query. None of the modes changes the terminal's own settings.
+Restart `ashi` to repeat automatic detection after changing the terminal profile.
+
 Per-tool compactness lives under `ashi.display` in `~/.agent-sh/settings.json`:
 
 ```json
