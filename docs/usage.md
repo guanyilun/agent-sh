@@ -162,6 +162,8 @@ local machine. Device sign-in is the default over SSH. Pass `--browser` or
 `--device` to bypass that choice. `agent-sh auth list` shows the Codex status.
 `agent-sh auth logout codex` clears the sign-in.
 
+For [multiple accounts](../src/agent/extensions/codex-provider/README.md#multiple-accounts), sign in with `agent-sh auth login codex --profile work`. Use `agent-sh auth use codex work` for new sessions or `agent-sh --provider codex --profile work` for one launch. Each session keeps its selection. Switching with `/codex-switch work` retains conversation history, so start a fresh session when changing organizations.
+
 These commands share credentials with the in-session slash commands, which
 remain available:
 

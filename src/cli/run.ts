@@ -23,7 +23,7 @@ const WRAPPED = "AGENT_SH_RUN_WRAPPED";
 /** Config keys the CLI itself reads; extensions claim the rest on `run:checks`. */
 const OWN_KEYS = ["base", "model", "provider", "hours"];
 const RUN_ID = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
-const CLI_VALUE_FLAGS = new Set(["--model", "--provider", "--api-key", "--base-url", "--backend", "--shell", "-e", "--extensions"]);
+const CLI_VALUE_FLAGS = new Set(["--model", "--provider", "--profile", "--api-key", "--base-url", "--backend", "--shell", "-e", "--extensions"]);
 
 export function parseRunArgs(argv: string[]): RunArgs | null {
   const r: Omit<RunArgs, "file"> & { file?: string } = { tokens: [], cli: [], dryRun: false, help: false };
@@ -34,6 +34,7 @@ export function parseRunArgs(argv: string[]): RunArgs | null {
     else if (a === "--dry-run") r.dryRun = true;
     else if (a === "--status") r.status = RUN_ID.test(argv[i + 1] ?? "") ? argv[++i] : "";
     else if (a === "--help" || a === "-h") r.help = true;
+    else if (a.startsWith("--profile=")) r.cli.push(a);
     else if (CLI_VALUE_FLAGS.has(a)) r.cli.push(a, argv[++i] ?? "");
     else if (!r.file) r.file = a;
     else r.tokens.push(a);
@@ -75,7 +76,7 @@ export async function runFile(cli: CliConfig, run: RunArgs): Promise<never> {
   if (run.help) {
     const text = has("workflow:help") ? await core.handlers.call("workflow:help", { file, module: mod }) as string
       : `Usage: agent-sh run ${run.file} [args...]`;
-    process.stdout.write(`${text}\n\nagent-sh run options: --dry-run (no model calls), --resume [run id], --model, --provider, -e <extension>\n`, () => exit(0));
+    process.stdout.write(`${text}\n\nagent-sh run options: --dry-run (no model calls), --resume [run id], --model, --provider, --profile, -e <extension>\n`, () => exit(0));
     return new Promise<never>(() => {});
   }
   if (!run.dryRun) requireBackends(core, cli.backend);

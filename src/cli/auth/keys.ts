@@ -20,9 +20,13 @@ export interface ProviderAuthInfo {
   noAuth?: boolean;
   auth?: {
     methods: readonly { id: string; label: string }[];
-    status(): string | null;
-    login(method: string, ui: { info(message: string): void }): Promise<string>;
-    logout(): void;
+    profiles?: {
+      list(): { name: string; active: boolean; account: string | null }[];
+      use(name: string): void;
+    };
+    status(profile?: string): string | null;
+    login(method: string, ui: { info(message: string): void }, profile?: string): Promise<string>;
+    logout(profile?: string): void;
   };
 }
 

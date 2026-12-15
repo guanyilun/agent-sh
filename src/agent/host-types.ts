@@ -193,6 +193,8 @@ export interface AgentConfigSurface {
   baseURL?: string;
   /** Named provider to use from settings.json. */
   provider?: string;
+  /** Authentication profile pinned for this session. */
+  profile?: string;
   /** Default model id. */
   model?: string;
 }
