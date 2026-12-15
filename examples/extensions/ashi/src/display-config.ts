@@ -32,6 +32,11 @@ interface AshiSettings extends Record<string, unknown> {
   groupMaxVisible?: number;
   renderer?: string;
   imageScale?: number;
+  theme?: string;
+}
+
+export function loadThemePreference(): "light" | "dark" {
+  return getExtensionSettings<AshiSettings>("ashi", {}).theme === "light" ? "light" : "dark";
 }
 
 export function loadRendererPreference(): string | undefined {

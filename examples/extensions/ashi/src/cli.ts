@@ -37,6 +37,7 @@ import { createPiTuiRenderer } from "./renderers/pi-tui/index.js";
 import { registerInlineImage, supportsInlineImages } from "./renderers/pi-tui/inline-image.js";
 import type { Renderer } from "./renderer.js";
 import { loadRendererPreference } from "./display-config.js";
+import { applyLightDiffPalette } from "./theme.js";
 import { applyOutputMode } from "./terminal-mode.js";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -236,6 +237,7 @@ async function main(): Promise<void> {
     );
     process.exit(1);
   }
+  applyLightDiffPalette();
   const renderer = ctx.call(rendererKey) as Renderer;
   applyOutputMode(renderer.capabilities.rawOutput);
   registerRenderDefaults(ctx, renderer);

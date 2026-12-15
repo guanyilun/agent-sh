@@ -126,6 +126,19 @@ If the LLM call fails or the conversation is too short, falls through to the def
 
 ## Display configuration
 
+For a light terminal profile such as Soft Paper (background `#F2EEE5`, foreground
+`#383831`), merge this into `~/.agent-sh/settings.json` and restart `ashi`:
+
+```json
+{ "ashi": { "theme": "light" } }
+```
+
+This does not change the terminal's own colors. The bundled TUI uses darker text
+and accents, pale message and diff backgrounds, and a light-background syntax
+palette for code blocks and new-file previews. Edited diffs keep their red/green
+row and inline highlights but use plain code text for contrast. Omit `theme` or
+set it to `"dark"` to keep the default dark palette.
+
 Per-tool compactness lives under `ashi.display` in `~/.agent-sh/settings.json`:
 
 ```json
