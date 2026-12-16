@@ -84,13 +84,17 @@ const LENGTH_NOTE = "[Note from the system] Your previous attempt at this step r
   + "produced no answer or tool call; that reasoning is lost.  Think briefly now: make the next tool call, or answer "
   + "with what you have.";
 
-/** Reasoning parameters `steps` levels lower on the effort ladder (only `reasoning_effort` strings are lowered). */
-export function lowerReasoning(params: Record<string, unknown>, steps: number): Record<string, unknown> {
+/** Reasoning parameters `steps` levels lower on the effort ladder (only `reasoning_effort` strings are lowered).
+ *  If `allowed` is given, descent is confined to those levels and never targets "off". */
+export function lowerReasoning(params: Record<string, unknown>, steps: number, allowed?: readonly string[]): Record<string, unknown> {
   const effort = params.reasoning_effort;
   if (steps <= 0 || typeof effort !== "string") return params;
-  const at = REASONING_LADDER.indexOf(effort);
+  const ladder = allowed?.length
+    ? REASONING_LADDER.filter((l) => l !== "off" && allowed.includes(l))
+    : REASONING_LADDER;
+  const at = ladder.indexOf(effort);
   if (at < 0) return params;
-  return { ...params, reasoning_effort: REASONING_LADDER[Math.min(REASONING_LADDER.length - 1, at + steps)] };
+  return { ...params, reasoning_effort: ladder[Math.min(ladder.length - 1, at + steps)] };
 }
 
 export class AgentLoop implements AgentBackend {
@@ -1750,7 +1754,7 @@ export class AgentLoop implements AgentBackend {
     );
 
     const requestParams = {
-      ...lowerReasoning(this.runState?.options.reasoningParams ?? this.reasoningParams(), this.reasoningCut),
+      ...lowerReasoning(this.runState?.options.reasoningParams ?? this.reasoningParams(), this.reasoningCut, this.activeModel.reasoningLevels),
       messages,
       tools: apiTools,
       model: this.activeModel.id,
