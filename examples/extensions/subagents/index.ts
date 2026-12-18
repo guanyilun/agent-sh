@@ -738,6 +738,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         contextWindow: contextWindow(spec.model ?? def?.model ?? llmClient.model, spec.provider),
         // a model's echoReasoning setting (settings.json, providers.<p>.models[].echoReasoning); unset keeps the echo
         echoReasoning: findModel(spec.model ?? def?.model ?? llmClient.model, spec.provider)?.echoReasoning,
+        reasoningLevels: findModel(spec.model ?? def?.model ?? llmClient.model, spec.provider)?.reasoningLevels,
         outMeta: meta,
         // Each response is logged with the model and provider that produced it (a turn may override either).
         onUsage: (u) => {

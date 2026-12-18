@@ -58,6 +58,9 @@ export interface SubagentOptions {
    *  (its template ignores earlier reasoning, or quality holds without it) can turn it off: echoed reasoning is
    *  usually most of a long tool run's context. */
   echoReasoning?: boolean;
+  /** The model's declared reasoning levels (settings.json, providers.<p>.models[].reasoningLevels).  A retry after
+   *  a reply cut at max_tokens lowers the effort only through these, so it never asks for a level the provider rejects. */
+  reasoningLevels?: string[];
   /** Fraction of the context window that triggers compaction (default 0.8). */
   autoCompactThreshold?: number;
   outMeta?: SubagentRunMeta;
@@ -142,7 +145,8 @@ export async function runSubagent(opts: SubagentOptions): Promise<string> {
     extensions: [ashEngine({
       client,
       model: { id: model ?? client.model, provider: "custom", echoReasoning: opts.echoReasoning ?? true,
-               ...(window ? { contextWindow: window } : {}) },
+               ...(window ? { contextWindow: window } : {}),
+               ...(opts.reasoningLevels?.length ? { reasoningLevels: opts.reasoningLevels } : {}) },
       // The client already owns credentials; this endpoint only supplies the
       // legacy OpenAI-shaped usage decoder, including cache accounting.
       endpoint: {
