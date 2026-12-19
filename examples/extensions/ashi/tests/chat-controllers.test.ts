@@ -7,6 +7,7 @@ import { UserMessage } from "../src/chat/user-message.js";
 import { footerContainer } from "../src/renderers/pi-tui/nodes.js";
 import { ThinkingBlock } from "../src/chat/thinking.js";
 import { ToolGroup } from "../src/chat/tool-group.js";
+import { ToolSegment } from "../src/chat/tool-segment.js";
 import { registerDefaultSchemaRenderers } from "../src/default-schema-renderers.js";
 import type { RenderNode, Renderer } from "../src/renderer.js";
 import type { ExtensionContext } from "agent-sh/types";
@@ -97,6 +98,27 @@ test("ToolGroup renders header, connectors and completion marks", () => {
   assert.equal(out[1], " ◆ read");
   assert.equal(out[2], " ├ a.ts  ✓ 10 lines");
   assert.equal(out[3], " └ b.ts  …");
+});
+
+test("ToolSegment folds a run into a header and the latest call", () => {
+  const seg = new ToolSegment(renderer);
+  seg.addCall("1", "execute", "bash", "$ ls");
+  seg.complete("1", 0, "3 lines");
+  seg.addCall("2", "read", "read_file", "src/app.ts");
+  assert.deepEqual(lines(seg.node), ["", " ▶ tools  2 calls  ✓ 1", " └ read src/app.ts  …"]);
+  seg.complete("2", 0, "120 lines");
+  seg.addCall("3", "execute", "bash", "$ make test");
+  seg.complete("3", 1);
+  assert.deepEqual(lines(seg.node), ["", " ▶ tools  3 calls  ✓ 2  ✗ 1", " └ $ make test  ✗"]);
+});
+
+test("ToolSegment shows its body only when expanded", () => {
+  const seg = new ToolSegment(renderer);
+  seg.addCall("1", "execute", "bash", "$ ls");
+  seg.body.addChild(new InfoLine(renderer, "detail").node);
+  assert.equal(lines(seg.node).length, 3);
+  seg.setExpanded(true);
+  assert.deepEqual(lines(seg.node), [" detail"]);
 });
 
 function bashModel(): RenderModel<unknown> {

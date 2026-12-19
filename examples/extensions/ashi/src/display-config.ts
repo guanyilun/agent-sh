@@ -30,6 +30,7 @@ const BUILTIN_OVERRIDES: Record<string, Partial<ToolEntryConfig>> = {
 interface AshiSettings extends Record<string, unknown> {
   display?: Record<string, Partial<ToolEntryConfig>>;
   groupMaxVisible?: number;
+  toolDisplay?: string;
   renderer?: string;
   imageScale?: number;
   theme?: string;
@@ -52,6 +53,14 @@ export function loadGroupMaxVisible(): number {
   const v = ashi.groupMaxVisible;
   if (typeof v !== "number" || !Number.isFinite(v) || v < 2) return Infinity;
   return Math.floor(v);
+}
+
+export type ToolDisplay = "detailed" | "compact";
+
+/** "compact" (default) folds the tool calls between pieces of prose into one line. */
+export function loadToolDisplay(): ToolDisplay {
+  const v = getExtensionSettings<AshiSettings>("ashi", {}).toolDisplay;
+  return v === "detailed" ? "detailed" : "compact";
 }
 
 export function loadImageScale(fallback: number): number {

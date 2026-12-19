@@ -17,11 +17,19 @@ Releases before this file are recorded in the git tags and GitHub releases.
   device login is selected by default based on whether the command runs over SSH.
   `--browser` and `--device` choose explicitly.
 
+### Changed
+
+- ashi folds the agent's tool calls between two pieces of prose into a header
+  with counts and a row for the latest call. `Ctrl+O` expands the latest turn;
+  set `ashi.toolDisplay` to `"detailed"` to show every call.
+
 ### Fixed
 
 - ashi auto-compaction no longer aborts with "kept-message has no on-disk entry"
   in the middle of a long tool loop. When no safe cut follows the budget point,
   it cuts at the last safe point before it, or skips compaction if there is none.
+- ashi's build keeps `dist/cli.js` executable, so a linked `ashi` still runs
+  after a clean rebuild.
 
 ## [0.17.0] - 2026-11-05
 
