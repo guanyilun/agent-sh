@@ -17,6 +17,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
   device login is selected by default based on whether the command runs over SSH.
   `--browser` and `--device` choose explicitly.
 
+### Fixed
+
+- ashi auto-compaction no longer aborts with "kept-message has no on-disk entry"
+  in the middle of a long tool loop. When no safe cut follows the budget point,
+  it cuts at the last safe point before it, or skips compaction if there is none.
+
 ## [0.17.0] - 2026-11-05
 
 ### Added
