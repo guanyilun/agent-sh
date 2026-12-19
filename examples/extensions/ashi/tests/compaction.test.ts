@@ -88,6 +88,30 @@ test("findCutPoint snaps forward past an unsafe cut (tool result)", () => {
   assert.equal(cut, 3, "must snap past the tool_call/tool_result pair");
 });
 
+test("findCutPoint falls back to an earlier safe cut inside a tool loop", () => {
+  const big = "x".repeat(800);
+  const msgs: AgentMessage[] = [
+    userMsg(big),                          // 0
+    assistantMsg(big),                     // 1
+    userMsg("go"),                         // 2 — last safe point
+    assistantCall("c1", "bash", big),      // 3
+    toolResult("c1", big),                 // 4
+    assistantCall("c2", "bash", big),      // 5
+    toolResult("c2", big),                 // 6
+  ];
+  assert.equal(findCutPoint(msgs, 300), 2);
+});
+
+test("findCutPoint returns 0 when a tool loop has no safe cut", () => {
+  const big = "x".repeat(800);
+  const msgs: AgentMessage[] = [
+    userMsg(big),
+    assistantCall("c1", "bash", big),
+    toolResult("c1", big),
+  ];
+  assert.equal(findCutPoint(msgs, 100), 0);
+});
+
 test("estimateMessageTokens counts an image part flat, not by base64 length", () => {
   const m = {
     role: "tool",

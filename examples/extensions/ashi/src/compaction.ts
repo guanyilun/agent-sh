@@ -61,9 +61,10 @@ export function findCutPoint(messages: AgentMessage[], tokenBudget: number): num
   for (let i = messages.length - 1; i >= 0; i--) {
     acc += estimateMessageTokens(messages[i]!);
     if (acc >= tokenBudget) {
-      let cut = i;
-      while (cut < messages.length && !isSafeCutPoint(messages, cut)) cut++;
-      return cut;
+      for (let cut = i; cut < messages.length; cut++) if (isSafeCutPoint(messages, cut)) return cut;
+      // Mid tool loop nothing after i is safe; keep more rather than cut past the end.
+      for (let cut = i - 1; cut > 0; cut--) if (isSafeCutPoint(messages, cut)) return cut;
+      return 0;
     }
   }
   return 0;
