@@ -23,8 +23,8 @@ Named agents (list them with `/agents`): `explore` finds where things are (read-
 ## Background runs
 
 - `background: true` returns at once with a run number (`#3`). Its status appears in your dynamic context each request (`#3 reviewer: running 1m20s (last: ...)`, then `done, unread`).
-- Results come back only through `subagent_jobs`: `result` (one finished run), `wait` (block until one or all running runs finish; `timeoutSeconds`), `list`, `cancel`.
-- If your turn ends with an unread result, a short `[background] Finished: ...` note starts a new turn. Read the result with `subagent_jobs` before summarizing it, and never guess what a pending run will say.
+- Results come back only through `jobs`: `output` (one finished run), `wait` (block until one or all running runs finish; `timeoutSeconds`), `list`, `cancel`.
+- If your turn ends with an unread result, a short `[background] Finished: ...` note starts a new turn. Read the result with `jobs` before summarizing it, and never guess what a pending run will say.
 - Ctrl-C on your turn doesn't stop background runs. The user can list or stop them with `/jobs` and `/jobs cancel <id>`.
 
 ## Running workflows

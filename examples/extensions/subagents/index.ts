@@ -9,7 +9,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverAgents, findAgent, fromRegistration, type AgentDef, type AgentRegistration } from "./agents.js";
-import { describe, JobTable, type JobOutcome } from "./jobs.js";
+import { ensureBackgroundJobs, JOBS_TOOL } from "agent-sh/agent/background-jobs";
+import type { JobOutcome } from "agent-sh/utils/jobs.js";
 import { Semaphore } from "./semaphore.js";
 import { GlobalSlots, type Release } from "./global-slots.js";
 import { controlProblem } from "./control.js";
@@ -38,7 +39,6 @@ const TOOL_NAME = "spawn_agent";
 const FIRST_BYTE_MS = 240_000;
 const LIVE_CHARS = 6000;                   // the most of a live file shown per model call
 const WORKFLOW_TOOL = "run_workflow";
-const JOBS_TOOL = "subagent_jobs";
 const SUBMIT_TOOL = "submit_result";
 const CHILD_EXCLUDED = new Set([TOOL_NAME, WORKFLOW_TOOL, JOBS_TOOL]);
 const BACKGROUND_PARAM = {
@@ -167,45 +167,10 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     return problem ? { ...p, problems: [...p.problems, problem] } : p;
   });
 
-  // Status goes in dynamic context, results come back as tool results, and a
-  // short note wakes the agent only when it's idle with unread results.
-  const jobs = new JobTable((job) => {
-    if (!settings.backgroundWake) {
-      bus.emit("ui:info", { message: `Background run #${job.id} (${job.label}) ${job.status}; the agent sees it on your next message.` });
-    }
-    scheduleWake();
-    bus.emit("agent:pending-work-changed", {});
-  });
-  const needsWake = () => jobs.unread().filter(j => !j.announced);
-  let agentBusy = false;
-  bus.on("agent:processing-start", () => { agentBusy = true; });
-  bus.on("agent:processing-done", () => { agentBusy = false; scheduleWake(); });
-  // Batch runs that finish close together into one note.
-  const scheduleWake = () => { setTimeout(wake, 100); };
-  function wake(): void {
-    if (agentBusy || !settings.backgroundWake) return;
-    const fresh = needsWake();
-    if (!fresh.length) return;
-    for (const j of fresh) j.announced = true;
-    const list = fresh.map(j => `#${j.id} ${j.label} (${j.status})`).join(", ");
-    bus.emit("agent:steer", { text: `[background] Finished: ${list}. Read the result${fresh.length > 1 ? "s" : ""} with ${JOBS_TOOL}.` });
-    bus.emit("agent:pending-work-changed", {});
-  }
-  bus.onPipe("agent:pending-work", (p) => ({
-    count: p.count + jobs.running().length + (settings.backgroundWake ? needsWake().length : 0),
-  }));
-  bus.on("agent:reset-session", () => jobs.clear());
-  ctx.onDispose(() => jobs.clear());
-
-  ctx.agent.registerContextProducer("background-subagents", () => {
-    const shown = jobs.list().filter(j => j.status === "running" || !j.read);
-    if (!shown.length) return null;
-    return [
-      "Background subagent runs:",
-      ...shown.map(j => `- ${describe(j)}`),
-      `Read finished runs with ${JOBS_TOOL}; don't redo work a running one covers.`,
-    ].join("\n");
-  });
+  // Background runs share core's job table: status in context, results via the jobs tool,
+  // and a short note that wakes the agent only when it's idle with unread results.
+  const jobs = ensureBackgroundJobs(ctx, ctx.agent);
+  jobs.setWake(settings.backgroundWake !== false);
 
   // Other extensions add agents and workflows by advising these handlers (see README).
   ctx.define("subagents:agents", () => [] as (AgentRegistration | string)[]);
@@ -465,68 +430,6 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     });
   });
 
-  ctx.agent.registerTool({
-    name: JOBS_TOOL,
-    description:
-      "Manage background subagent runs: `list` them, get a finished run's `result`, `wait` for one (or all running) to finish, or `cancel` one.",
-    input_schema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["list", "result", "wait", "cancel"] },
-        id: { type: "number", description: "Run number; for wait, omit to wait for all running runs" },
-        timeoutSeconds: { type: "number", description: "wait only; default 600" },
-      },
-      required: ["action"],
-    },
-    getDisplayInfo: () => ({ kind: "execute", icon: "⤵" }),
-    formatCall: (args) => [args.action, args.id !== undefined ? `#${args.id}` : ""].filter(Boolean).join(" "),
-
-    async execute(args, _onChunk, execCtx) {
-      const job = args.id === undefined ? undefined : jobs.get(Number(args.id));
-      if (args.id !== undefined && !job) return error(`No background run #${args.id}.`);
-      const ok = (content: string) => ({ content, exitCode: 0, isError: false });
-
-      switch (args.action) {
-        case "list":
-          return ok(jobs.list().map(describe).join("\n") || "No background runs.");
-        case "result":
-          if (!job) return error("result needs an id.");
-          if (job.status === "running") return ok(`${describe(job)}. Not finished; use wait to block until it is.`);
-          return ok(jobs.read(job));
-        case "wait": {
-          const targets = job ? [job] : jobs.running();
-          await jobs.wait(targets, Math.max(1, Number(args.timeoutSeconds ?? 600)) * 1000, execCtx?.signal);
-          const finished = job ? (job.status === "running" ? [] : [job]) : jobs.unread();
-          const still = targets.filter(j => j.status === "running");
-          const parts = [
-            ...finished.map(j => jobs.read(j)),
-            ...(still.length ? [`Still running: ${still.map(describe).join("; ")}`] : []),
-          ];
-          return ok(parts.join("\n\n") || "No background runs to wait for.");
-        }
-        case "cancel":
-          if (!job) return error("cancel needs an id.");
-          if (job.status !== "running") return ok(`#${job.id} already ${job.status}.`);
-          jobs.cancel(job);
-          return ok(`Cancelled #${job.id}.`);
-        default:
-          return error(`Unknown action: ${args.action}`);
-      }
-    },
-  });
-
-  ctx.registerCommand("jobs", "List background subagent runs, or /jobs cancel <id>", (input) => {
-    const [sub, id] = input.trim().split(/\s+/);
-    if (sub === "cancel") {
-      const job = jobs.get(Number(id));
-      if (!job || job.status !== "running") { bus.emit("ui:error", { message: `No running background run #${id ?? ""}` }); return; }
-      jobs.cancel(job);
-      bus.emit("ui:info", { message: `Cancelled #${job.id}.` });
-      return;
-    }
-    bus.emit("ui:info", { message: jobs.list().map(describe).join("\n") || "No background runs." });
-  });
-
   ctx.registerCommand("agents", "List named subagents", () => {
     const agents = [...loadAgents().values()];
     const message = agents.length
@@ -605,9 +508,8 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
 
   function startBackground(label: string, work: (signal: AbortSignal, progress: (line: string) => void) => Promise<JobOutcome>) {
     const job = jobs.start(label, work);
-    bus.emit("agent:pending-work-changed", {});
     return {
-      content: `Started background run #${job.id} (${label}). Its status shows in your context; read the result with ${JOBS_TOOL} when it finishes.`,
+      content: `Started background job #${job.id} (${label}). Its status shows in your context; read the result with ${JOBS_TOOL} when it finishes.`,
       exitCode: 0,
       isError: false,
     };

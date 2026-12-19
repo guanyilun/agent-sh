@@ -18,7 +18,7 @@ export function createBashTool(opts: {
           type: "boolean",
           description:
             "Return at once with a job number and keep the command running (builds, test suites, servers). " +
-            "You are told when it finishes; read its output with bash_jobs. Default timeout: none (24 h).",
+            "You are told when it finishes; read its output with jobs. Default timeout: none (24 h).",
         },
       }
     : {};
@@ -88,7 +88,7 @@ export function createBashTool(opts: {
         const seconds = Math.min((args.timeout as number) ?? BACKGROUND_TIMEOUT_S, cap);
         const job = opts.background.start(command, seconds * 1000);
         return {
-          content: `Started background job #${job.id}. You'll be told when it finishes; read its output with bash_jobs.`,
+          content: `Started background job #${job.id}. You'll be told when it finishes; read its output with jobs.`,
           exitCode: 0,
           isError: false,
         };

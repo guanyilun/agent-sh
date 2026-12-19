@@ -18,6 +18,8 @@ interface StatusFields {
   tokens?: number;
   cacheRatio?: number;
   compactions?: number;
+  /** Background jobs still running, and finished ones the agent hasn't read. */
+  jobs?: { running: number; unread: number };
   thinking?: string;
   shellMode?: "off" | "on" | "private";
 }
@@ -62,7 +64,7 @@ export class StatusFooter {
   }
 
   private buildLine(): string {
-    const { model, provider, contextWindow, cwd, branch, leaf, tokens, cacheRatio, compactions, thinking } = this.fields;
+    const { model, provider, contextWindow, cwd, branch, leaf, tokens, cacheRatio, compactions, jobs, thinking } = this.fields;
     const sep = theme.fg("dim", " | ");
     const parts: string[] = [];
     if (model) {
@@ -86,6 +88,8 @@ export class StatusFooter {
       parts.push(`${theme.fg("muted", "cache ")}${theme.fg(color, `${cachePct.toFixed(1)}%`)}`);
     }
     if (compactions && compactions > 0) parts.push(theme.fg("muted", `⊟ ${compactions}`));
+    if (jobs && jobs.running > 0) parts.push(theme.fg("warning", `⧗ ${jobs.running} job${jobs.running === 1 ? "" : "s"}`));
+    if (jobs && jobs.unread > 0) parts.push(theme.fg("muted", `${jobs.unread} finished`));
     for (const seg of this.extSegments) {
       parts.push(seg.color ? theme.fg(seg.color, seg.text) : seg.text);
     }

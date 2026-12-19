@@ -1021,6 +1021,11 @@ export function mountAshi(
     app.requestRender();
   });
 
+  bus.on("agent:jobs-changed", (jobs) => {
+    statusFooter.update({ jobs });
+    app.requestRender();
+  });
+
   bus.on("conversation:after-compact", () => {
     compactions++;
     statusFooter.update({ compactions });
@@ -1352,6 +1357,14 @@ export function mountAshi(
       if (supported && levels.length > 0) {
         const next = levels[(levels.indexOf(level) + 1) % levels.length];
         bus.emit("config:set-thinking", { level: next });
+      }
+      return { consume: true };
+    }
+    if (key.matches("ctrl+b")) {
+      if (activeTools.size === 0) {
+        bus.emit("ui:info", { message: "No running tool call to move to the background." });
+      } else {
+        bus.emit("agent:tool-detach", {});
       }
       return { consume: true };
     }
