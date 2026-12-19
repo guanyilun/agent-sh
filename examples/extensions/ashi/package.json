@@ -35,7 +35,7 @@
   "scripts": {
     "dev": "tsx src/cli.ts",
     "clean": "rm -rf dist",
-    "build": "npm run clean && tsc",
+    "build": "npm run clean && tsc && node -e \"require('fs').chmodSync('dist/cli.js', 0o755)\"",
     "start": "node dist/cli.js",
     "test": "node --import tsx --test $(find tests -name '*.test.ts' -type f)",
     "prepublishOnly": "npm run build"

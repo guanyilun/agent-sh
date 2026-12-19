@@ -76,7 +76,7 @@ Ctrl+C       Clear editor
 Ctrl+D       Quit (when editor is empty)
 Ctrl+T       Toggle thinking-block visibility (hidden by default)
 Shift+Tab    Cycle thinking level (off → low → medium → high → …)
-Ctrl+O       Expand/collapse all tool calls and results in chat
+Ctrl+O       Expand/collapse the tool calls and results of the latest turn
 ```
 
 The current thinking level is shown in the footer as `[level]` next to the model name.
@@ -172,6 +172,8 @@ For `edit_file` / `write_file`, the diff frame is treated as the output and foll
 Hit `Ctrl+O` to toggle expansion across all tool entries in chat — result bodies show their output regardless of mode, and call lines with truncated labels (e.g. long `bash` commands) reveal their full text. Press again to collapse. Expanded output is still tail-capped to `expandedLines` (default 200) so `Ctrl+O` on a huge result can't flood the scrollback — the rest shows as a `… (N earlier lines hidden)` note. The agent always receives the full output; only the on-screen display is bounded.
 
 Each tool inherits from `default` and is overridden by its own block. Unknown tool names fall through to `default`.
+
+By default the agent's tool calls between two pieces of prose fold into a header with counts (`▶ tools  9 calls  ✓ 8  ✗ 1`) and a row for the latest call (`└ $ make test  ✓ 12 lines`). `Ctrl+O` opens the folded runs of the latest turn into the per-tool view described above. Set `"toolDisplay": "detailed"` under `ashi` to always show every call that way.
 
 ## Extending ashi
 

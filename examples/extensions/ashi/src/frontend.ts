@@ -19,8 +19,9 @@ import { AssistantMessage } from "./chat/assistant.js";
 import { ThinkingBlock } from "./chat/thinking.js";
 import { UserMessage } from "./chat/user-message.js";
 import { ToolGroup } from "./chat/tool-group.js";
+import { ToolSegment } from "./chat/tool-segment.js";
 import { createToolHookResolver, type RenderState } from "./hooks.js";
-import { loadGroupMaxVisible } from "./display-config.js";
+import { loadGroupMaxVisible, loadToolDisplay } from "./display-config.js";
 import { classifySubmit, deriveChangeHandlerResult } from "./shell-mode.js";
 import { UserShellIntents } from "./user-shell-intents.js";
 import { BusAutocompleteProvider } from "./autocomplete.js";
@@ -43,6 +44,12 @@ const GROUPABLE_KINDS = new Set(["read", "search"]);
 const TOOL_KIND: Record<string, string> = {
   read_file: "read", ls: "read",
   grep: "search", glob: "search",
+};
+// Kinds for persisted calls, which lack the kind the live event carries.
+const REPLAY_KIND: Record<string, string> = {
+  ...TOOL_KIND,
+  bash: "execute", pwsh: "execute",
+  edit_file: "write", write_file: "write",
 };
 
 interface DiffStats { added: number; removed: number; isNewFile: boolean; isIdentical: boolean }
@@ -325,6 +332,7 @@ export function mountAshi(
 
   type ChatEntry =
     | { t: "group"; group: ToolGroup }
+    | { t: "segment"; seg: ToolSegment }
     | { t: "thinking"; ctrl: ThinkingBlock }
     | { t: "assistant"; ctrl: AssistantMessage }
     | { t: "pair"; result: ToolResultView }
@@ -349,10 +357,39 @@ export function mountAshi(
   const groupMaxVisible = loadGroupMaxVisible();
 
   let allExpanded = false;
+  // Compact mode: agent tool calls between pieces of prose share one collapsed segment.
+  const compactTools = loadToolDisplay() === "compact";
+  let segment: ToolSegment | null = null;
+  const segmentOf = new Map<string, ToolSegment>();
+  const currentSegment = (): ToolSegment | null => {
+    if (!compactTools) return null;
+    if (!segment) {
+      segment = new ToolSegment(renderer, allExpanded);
+      appendEntry(segment.node, { t: "segment", seg: segment });
+    }
+    return segment;
+  };
+  const appendTool = (node: RenderNode, entry: ChatEntry): void => {
+    const seg = currentSegment();
+    if (!seg) return appendEntry(node, entry);
+    seg.body.addChild(node);
+    chatEntries.push(entry);
+  };
+  const trackSegmentCall = (id: string, kind: string, name: string, detail: string): void => {
+    const seg = currentSegment();
+    if (!seg) return;
+    seg.addCall(id, kind, name, detail);
+    if (id) segmentOf.set(id, seg);
+  };
+  const completeSegmentCall = (id: string, exitCode: number | null, summary?: string): void => {
+    segmentOf.get(id)?.complete(id, exitCode, summary);
+    segmentOf.delete(id);
+  };
+
   const makeGroup = (kind: string): ToolGroup => {
     const g = new ToolGroup(renderer, kind, groupMaxVisible);
     g.setExpanded(allExpanded);
-    appendEntry(g.node, { t: "group", group: g });
+    appendTool(g.node, { t: "group", group: g });
     return g;
   };
 
@@ -360,12 +397,18 @@ export function mountAshi(
   const sealOpenGroup = (): void => {
     if (openGroup) { openGroup.seal(); openGroup = null; }
   };
+  /** Prose, a user turn or the end of a turn closes the run of tool calls. */
+  const endToolRun = (): void => {
+    sealOpenGroup();
+    segment = null;
+  };
 
   /** Visible thinking acts as a hard separator; hidden thinking is transparent. */
   const findMergeableGroup = (kind: string): ToolGroup | null => {
     for (let i = chatEntries.length - 1; i >= 0; i--) {
       const e = chatEntries[i]!;
       if (e.t === "group") return e.group.kind === kind ? e.group : null;
+      if (e.t === "segment") return null;
       if (e.t === "thinking" && hideThinking) continue;
       if (e.t === "assistant" && !e.ctrl.hasContent()) continue;
       return null;
@@ -550,8 +593,8 @@ export function mountAshi(
       toolCallId, name: nd.name, title: nd.name, kind: "edit",
       displayDetail: relativize(nd.filePath), rawInput: { file_path: nd.filePath },
     });
-    appendEntry(pair.call.node, { t: "plain" });
-    appendEntry(pair.result.node, { t: "pair", result: pair.result });
+    appendTool(pair.call.node, { t: "plain" });
+    appendTool(pair.result.node, { t: "pair", result: pair.result });
     if (!diff.isIdentical) {
       pair.result.setDiffRenderer(buildDiffRenderer(diff, nd.filePath, renderer.capabilities.diffFrame !== false));
     }
@@ -561,6 +604,7 @@ export function mountAshi(
 
   const replayEntry = (entry: SessionEntry, toolMap: Map<string, ReplayEntry>): void => {
     if (entry.type === "session") return;
+    if (entry.type !== "message" || entry.message.role === "user") endToolRun();
     if (entry.type === "compaction") {
       appendEntry(
         new InfoLine(renderer, `▼ compacted (firstKept=${entry.firstKeptId.slice(0, 6)}, ${entry.tokensBefore} tokens)`).node,
@@ -595,11 +639,12 @@ export function mountAshi(
       appendEntry(renderUserMessage(stripContextWrappers(raw)), { t: "user" });
     } else if (m.role === "assistant") {
       const reasoning = readReasoning(m);
+      const text = typeof m.content === "string" ? m.content : "";
+      if (text || (reasoning && !hideThinking)) endToolRun();
       if (reasoning) {
         const tb = renderThinkingFinal(reasoning);
         appendEntry(tb.node, { t: "thinking", ctrl: tb });
       }
-      const text = typeof m.content === "string" ? m.content : "";
       if (text) {
         const am = renderAssistantFinal(text);
         appendEntry(am.node, { t: "assistant", ctrl: am });
@@ -610,20 +655,22 @@ export function mountAshi(
           const id = tc.id ?? "";
           const name = tc.function.name ?? "tool";
           const kind = TOOL_KIND[name];
+          const detail = detailFromArgs(tc.function.arguments);
+          trackSegmentCall(id, REPLAY_KIND[name] ?? "", name, detail);
           if (kind && GROUPABLE_KINDS.has(kind) && renderer.mountToolGroup) {
             const mergeable = findMergeableGroup(kind);
             const group = mergeable ?? makeGroup(kind);
-            group.addCall(id, name, detailFromArgs(tc.function.arguments));
+            group.addCall(id, name, detail);
             if (id) toolMap.set(id, { kind: "group", group, name });
             continue;
           }
           const pair = renderToolPair({
             toolCallId: id, name, title: name, kind: undefined,
-            displayDetail: detailFromArgs(tc.function.arguments),
+            displayDetail: detail,
             rawInput: tc.function.arguments,
           });
-          appendEntry(pair.call.node, { t: "plain" });
-          appendEntry(pair.result.node, { t: "pair", result: pair.result });
+          appendTool(pair.call.node, { t: "plain" });
+          appendTool(pair.result.node, { t: "pair", result: pair.result });
           if (id) toolMap.set(id, { kind: "pair", pair, name });
         }
       }
@@ -652,6 +699,7 @@ export function mountAshi(
         found.pair.call.setStatus({ exitCode: 0, elapsedMs: 0, summary });
         meta?.diffs?.forEach((nd, i) => replayNestedEdit(`${id}-edit-${i}`, nd));
       }
+      completeSegmentCall(id, 0, summary);
       if (id) toolMap.delete(id);
     }
   };
@@ -661,6 +709,8 @@ export function mountAshi(
     activeThinking = null;
     activeTools.clear();
     openGroup = null;
+    segment = null;
+    segmentOf.clear();
     compactions = 0;
     statusFooter.update({ compactions });
     clearChat();
@@ -668,13 +718,14 @@ export function mountAshi(
     const toolMap = new Map<string, ReplayEntry>();
     for (const e of branch) replayEntry(e, toolMap);
     for (const entry of chatEntries) if (entry.t === "group") entry.group.seal();
+    segment = null;
     app.commitScrollback?.();
     app.requestRender();
   };
 
   bus.on("agent:query", ({ query }) => {
     app.commitScrollback?.();
-    sealOpenGroup();
+    endToolRun();
     appendEntry(renderUserMessage(query), { t: "user" });
     activeAssistant = null;
     app.requestRender();
@@ -710,7 +761,7 @@ export function mountAshi(
   const appendImage = (data: Buffer): void => {
     const img = renderer.image(data);
     if (!img) return;
-    sealOpenGroup();
+    endToolRun();
     if (activeAssistant) { activeAssistant.finalize(); activeAssistant = null; }
     appendEntry(img, { t: "plain" });
   };
@@ -745,7 +796,7 @@ export function mountAshi(
   });
 
   bus.on("agent:response-chunk", ({ blocks }) => {
-    sealOpenGroup();
+    endToolRun();
     finalizeThinking();
     for (const b of blocks) {
       if (b.type === "text") ensureAssistant().appendText(b.text);
@@ -756,7 +807,7 @@ export function mountAshi(
   });
 
   bus.on("agent:thinking-chunk", ({ text }) => {
-    if (!hideThinking) sealOpenGroup();
+    if (!hideThinking) endToolRun();
     if (activeAssistant) { activeAssistant.finalize(); activeAssistant = null; }
     ensureThinking().appendText(text);
     app.requestRender();
@@ -776,6 +827,7 @@ export function mountAshi(
     );
 
     const kind = e.kind ?? "";
+    trackSegmentCall(id, kind, lookupName, detail);
     if (GROUPABLE_KINDS.has(kind) && renderer.mountToolGroup) {
       const mergeable = findMergeableGroup(kind);
       if (!mergeable) sealOpenGroup();
@@ -793,8 +845,8 @@ export function mountAshi(
       displayDetail: detail, rawInput: e.rawInput,
     });
     activeTools.set(id, { kind: "pair", pair });
-    appendEntry(pair.call.node, { t: "plain" });
-    appendEntry(pair.result.node, { t: "pair", result: pair.result });
+    appendTool(pair.call.node, { t: "plain" });
+    appendTool(pair.result.node, { t: "pair", result: pair.result });
     app.requestRender();
   });
 
@@ -817,9 +869,10 @@ export function mountAshi(
   bus.on("agent:tool-completed", (e) => {
     const id = e.toolCallId;
     if (!id) return;
+    const summary = e.resultDisplay?.summary;
+    completeSegmentCall(id, e.exitCode, summary);
     const entry = activeTools.get(id);
     if (!entry) return;
-    const summary = e.resultDisplay?.summary;
     if (entry.kind === "group") {
       entry.group.recordCompletion(id, e.exitCode, summary);
       activeTools.delete(id);
@@ -852,6 +905,7 @@ export function mountAshi(
     if (agentShellActive) return;
     const intent = pendingUserShell.consume();
     if (!intent) return;
+    endToolRun();
     finalizeThinking();
     if (activeAssistant) { activeAssistant.finalize(); activeAssistant = null; }
     const command = intent.command;
@@ -886,7 +940,7 @@ export function mountAshi(
   bus.on("agent:processing-done", () => {
     processing = false;
     stopLoader();
-    sealOpenGroup();
+    endToolRun();
     finalizeThinking();
     if (activeAssistant) activeAssistant.finalize();
     refreshFooterStats();
@@ -919,7 +973,7 @@ export function mountAshi(
   bus.on("agent:cancelled", () => {
     processing = false;
     stopLoader();
-    sealOpenGroup();
+    endToolRun();
     appendEntry(new InfoLine(renderer, "cancelled").node, { t: "plain" });
     app.requestRender();
   });
@@ -927,7 +981,7 @@ export function mountAshi(
   bus.on("agent:error", ({ message }) => {
     processing = false;
     stopLoader();
-    sealOpenGroup();
+    endToolRun();
     appendEntry(new ErrorLine(renderer, message).node, { t: "plain" });
     app.requestRender();
   });
@@ -1311,6 +1365,7 @@ export function mountAshi(
       for (let i = start; i < chatEntries.length; i++) {
         const e = chatEntries[i]!;
         if (e.t === "group") e.group.setExpanded(allExpanded);
+        else if (e.t === "segment") e.seg.setExpanded(allExpanded);
         else if (e.t === "pair") e.result.setExpanded(allExpanded);
       }
       app.requestRender();
