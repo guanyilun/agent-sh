@@ -1,19 +1,35 @@
 import { executeCommand, killSession } from "../../utils/executor.js";
 import type { EventBus } from "../../core/event-bus.js";
 import type { ToolDefinition } from "../types.js";
+import type { BackgroundCommands } from "../background-commands.js";
+
+const BACKGROUND_TIMEOUT_S = 24 * 60 * 60;
 
 export function createBashTool(opts: {
   getCwd: () => string;
   getEnv: () => Record<string, string>;
   bus: EventBus;
+  /** Present only for the main agent: enables run_in_background. */
+  background?: BackgroundCommands;
 }): ToolDefinition {
+  const backgroundProps = opts.background
+    ? {
+        run_in_background: {
+          type: "boolean",
+          description:
+            "Return at once with a job number and keep the command running (builds, test suites, servers). " +
+            "You are told when it finishes; read its output with bash_jobs. Default timeout: none (24 h).",
+        },
+      }
+    : {};
   return {
     name: "bash",
     description:
       "Execute a bash command in an isolated subprocess. Output is captured and returned. " +
       "Does not affect the user's shell state. " +
       "cwd is set to the working directory from the shell context. " +
-      "Keep commands focused; avoid long-running or blocking processes. " +
+      "Keep commands focused; avoid long-running or blocking processes" +
+      (opts.background ? " (set run_in_background for those). " : ". ") +
       "Always check the returned exit code before treating output as success. " +
       "Do NOT use bash for file searching — use grep/glob instead. " +
       "Do NOT use bash for reading files — use read_file instead.",
@@ -33,6 +49,7 @@ export function createBashTool(opts: {
           description:
             "Short description of what this command does (e.g., 'Install dependencies', 'Run test suite')",
         },
+        ...backgroundProps,
       },
       required: ["command"],
     },
@@ -62,6 +79,16 @@ export function createBashTool(opts: {
       if (intercepted.intercepted) {
         return {
           content: intercepted.output,
+          exitCode: 0,
+          isError: false,
+        };
+      }
+
+      if (args.run_in_background === true && opts.background) {
+        const seconds = Math.min((args.timeout as number) ?? BACKGROUND_TIMEOUT_S, cap);
+        const job = opts.background.start(command, seconds * 1000);
+        return {
+          content: `Started background job #${job.id}. You'll be told when it finishes; read its output with bash_jobs.`,
           exitCode: 0,
           isError: false,
         };

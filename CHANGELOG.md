@@ -10,6 +10,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `bash` takes `run_in_background`: the command keeps running as a numbered job
+  while the agent continues, its status shows in the agent's context, and an
+  idle agent is woken when it finishes. `bash_jobs` lists jobs, reads their
+  output, waits for them or cancels them. Only the main agent gets it; subagents
+  keep a blocking `bash`.
+
 - Named Codex profiles with independent sign-ins, `auth use`, a per-session `--profile` override and `/codex-switch`.
 - `/codex-login --device` lets you sign in to ChatGPT over SSH or on a headless machine.
 - `agent-sh auth login codex` signs in to a ChatGPT subscription from the CLI.
