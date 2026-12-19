@@ -10,6 +10,8 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- ashi: `/jobs` opens a live picker of background jobs; Enter shows a job's
+  output and `x` cancels it.
 - Background jobs. `bash` takes `run_in_background` (main agent only): the
   command keeps running as a numbered job while the agent continues. Background
   subagent runs, background commands and calls the user moves to the background

@@ -189,3 +189,15 @@ test("cancelling a moved call's job aborts the call", async () => {
   h.release("late");
   await h.loop.dispose();
 });
+
+test("the service exposes a job's output so far, and cancels by number", { skip }, async () => {
+  const { jobs, bash } = host();
+  await bash.execute({ command: "echo hello; sleep 30", run_in_background: true });
+  await tick(300);
+  assert.match(jobs.peek(1), /hello/);
+  assert.equal(jobs.get(1)?.status, "running");
+  assert.equal(jobs.cancel(1), true);
+  assert.equal(jobs.get(1)?.status, "cancelled");
+  assert.equal(jobs.cancel(1), false);
+  assert.equal(jobs.cancel(99), false);
+});
