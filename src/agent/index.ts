@@ -26,6 +26,8 @@ import activateZaiCodingPlan from "./providers/zai-coding-plan.js";
 import activateOpencode from "./providers/opencode.js";
 import { findBash } from "../utils/executor.js";
 import { createBashTool } from "./tools/bash.js";
+import { createBackgroundCommands } from "./background-commands.js";
+import { ensureBackgroundJobs } from "./background-jobs.js";
 import { createPwshTool } from "./tools/pwsh.js";
 import { createReadFileTool, type FileReadCache } from "./tools/read-file.js";
 import { createWriteFileTool } from "./tools/write-file.js";
@@ -152,7 +154,8 @@ export default function agentBackend(ctx: ExtensionContext): void {
     return env;
   };
   if (findBash() !== null) {
-    agentSurface.registerTool(createBashTool({ getCwd, getEnv, bus }));
+    const background = createBackgroundCommands(ensureBackgroundJobs(ctx, agentSurface), { getCwd, getEnv });
+    agentSurface.registerTool(createBashTool({ getCwd, getEnv, bus, background }));
   }
   if (process.platform === "win32") {
     agentSurface.registerTool(createPwshTool({ getCwd, getEnv, bus }));

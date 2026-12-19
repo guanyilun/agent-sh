@@ -77,9 +77,12 @@ Ctrl+D       Quit (when editor is empty)
 Ctrl+T       Toggle thinking-block visibility (hidden by default)
 Shift+Tab    Cycle thinking level (off → low → medium → high → …)
 Ctrl+O       Expand/collapse the tool calls and results of the latest turn
+Ctrl+B       Move running tool calls to the background
 ```
 
 The current thinking level is shown in the footer as `[level]` next to the model name.
+
+`Ctrl+B` hands running tool calls to background jobs: the agent's turn goes on (or ends) while they keep running, and the agent is told when they finish. The footer shows `⧗ N jobs` while jobs run and `N finished` until the agent reads their results; `/jobs` lists them and `/jobs cancel <id>` stops one. Inside tmux, Ctrl+B is the prefix key, so press it twice.
 
 Typing `/` (commands) or `@` (files) opens a suggestion popup: ↑/↓ to move, Tab or Enter to accept, Esc to dismiss.
 

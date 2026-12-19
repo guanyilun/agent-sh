@@ -10,6 +10,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- Background jobs. `bash` takes `run_in_background` (main agent only): the
+  command keeps running as a numbered job while the agent continues. Background
+  subagent runs, background commands and calls the user moves to the background
+  share one job table and one `jobs` tool (`list`, `output`, `wait`, `cancel`).
+  Running jobs show in the agent's context, and an idle agent is woken when one
+  finishes. `/jobs` lists them and `/jobs cancel <id>` stops one.
+- ashi: `Ctrl+B` moves running tool calls to the background, and the footer
+  shows `⧗ N jobs` while jobs run.
 - Named Codex profiles with independent sign-ins, `auth use`, a per-session `--profile` override and `/codex-switch`.
 - `/codex-login --device` lets you sign in to ChatGPT over SSH or on a headless machine.
 - `agent-sh auth login codex` signs in to a ChatGPT subscription from the CLI.
@@ -22,6 +30,8 @@ Releases before this file are recorded in the git tags and GitHub releases.
 - ashi folds the agent's tool calls between two pieces of prose into a header
   with counts and a row for the latest call. `Ctrl+O` expands the latest turn;
   set `ashi.toolDisplay` to `"detailed"` to show every call.
+- The subagents extension's `subagent_jobs` tool is replaced by core's `jobs`
+  tool; background runs report as `#N (label)` instead of `Run #N (label)`.
 
 ### Fixed
 

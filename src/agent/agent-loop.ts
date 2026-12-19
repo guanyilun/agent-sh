@@ -28,6 +28,8 @@ import { createToolProtocol, type ToolProtocol, type PendingToolCall as Protocol
 
 import { discoverGlobalSkills, discoverProjectSkills } from "./skills.js";
 import type { FileReadCache } from "./tools/read-file.js";
+import type { BackgroundJobs } from "./background-jobs.js";
+import { lastLine } from "./background-commands.js";
 import { DEFAULT_REASONING_LEVELS, REASONING_LEVELS, effectiveReasoningLevel } from "../core/reasoning-levels.js";
 
 type PendingToolCall = ProtocolPendingToolCall;
@@ -108,6 +110,8 @@ export class AgentLoop implements AgentBackend {
   private boundPipeListeners: Array<{ event: string; fn: (...args: any[]) => any; async: boolean }> = [];
   private lastProjectSkillNames = new Set<string>();
   private steerQueue: Array<{ text: string; images?: ImageContent[]; id?: string }> = [];
+  /** Running tool calls that can be moved to the background, by call id. */
+  private detachers = new Map<string, () => void>();
 
   // ── Session telemetry: per-session behavioral counters ──
   // Exposed to extensions via the agent:get-* handlers below.
@@ -255,6 +259,10 @@ export class AgentLoop implements AgentBackend {
     });
     on("agent:cancel-request", (e) => {
       this.abortController?.abort(e.silent ? "silent" : undefined);
+    });
+    on("agent:tool-detach", ({ toolCallId }) => {
+      const targets = toolCallId === undefined ? [...this.detachers.values()] : [this.detachers.get(toolCallId)];
+      for (const detach of targets) detach?.();
     });
     on("agent:steer", ({ text, images, id }) => {
       if (!this.abortController) {
@@ -1055,8 +1063,14 @@ export class AgentLoop implements AgentBackend {
       }
 
       const display = tool.getDisplayInfo?.(args) ?? { kind: "execute" as const };
+      // The call gets its own signal so a call moved to the background outlives the turn.
+      const callAbort = new AbortController();
+      let detached = false;
+      const onRunAbort = () => { if (!detached) callAbort.abort(signal.reason); };
+      if (signal.aborted) onRunAbort();
+      else signal.addEventListener("abort", onRunAbort, { once: true });
       let onChunk: ((chunk: string) => void) | undefined;
-      let toolCtx: ToolExecutionContext = { signal };
+      let toolCtx: ToolExecutionContext = { signal: callAbort.signal };
       if (telemetry) {
         const label = tool.displayName ?? name;
         this.bus.emit("agent:tool-started", {
@@ -1073,18 +1087,55 @@ export class AgentLoop implements AgentBackend {
         // Use ctx.onChunk so advisors can wrap the streaming callback.
         onChunk = tool.showOutput !== false ? ctx.onChunk : undefined;
         if (this.compositor) {
-          toolCtx = { signal, ui: createToolUI(this.bus, this.compositor.surface("agent")) };
+          toolCtx = { signal: callAbort.signal, ui: createToolUI(this.bus, this.compositor.surface("agent")) };
         }
       }
-      let result: Awaited<ReturnType<typeof tool.execute>>;
+      type Result = Awaited<ReturnType<typeof tool.execute>>;
+      const jobs = this.handlers.call("jobs:service") as BackgroundJobs | undefined;
+      // Once detached, output feeds the job's progress line instead of the transcript.
+      let progress: ((line: string) => void) | undefined;
+      const streamTo = onChunk;
+      const chunkSink = streamTo || jobs
+        ? (chunk: string) => {
+            if (!detached) { streamTo?.(chunk); return; }
+            const line = lastLine(chunk);
+            if (line) progress?.(line);
+          }
+        : undefined;
+      let execution!: Promise<Result>;
+      const detach = (resolve: (r: Result) => void) => {
+        if (detached || !jobs) return;
+        detached = true;
+        signal.removeEventListener("abort", onRunAbort);
+        const detail = tool.formatCall?.(args) ?? (typeof args.command === "string" ? `$ ${args.command}` : "");
+        const label = (detail || name).replace(/\s+/g, " ").slice(0, 80);
+        const job = jobs.start(label, (jobSignal, p) => {
+          progress = p;
+          jobSignal.addEventListener("abort", () => callAbort.abort("cancelled"), { once: true });
+          return execution.then(
+            (r) => ({ content: contentText(r.content), isError: r.isError }),
+            (e) => ({ content: e instanceof Error ? e.message : String(e), isError: true }),
+          );
+        });
+        resolve({
+          content: `The user moved this call to the background as job #${job.id}; it is still running. ` +
+            "You'll be told when it finishes; read its result with jobs.",
+          exitCode: 0, isError: false, display: { summary: `moved to background #${job.id}` },
+        });
+      };
+      let result: Result;
       try {
         result = await raceAbort(() => {
           if (ctx.attribution !== false && tool.modifiesFiles && this.runState) {
             this.runState.result.mutatingToolExecuted = true;
           }
-          return this.handlers.call("tool:dispatch", {
-            name, args, tool, onChunk, context: toolCtx,
-          } satisfies AgentToolDispatchInput);
+          execution = Promise.resolve(this.handlers.call("tool:dispatch", {
+            name, args, tool, onChunk: chunkSink, context: toolCtx,
+          } satisfies AgentToolDispatchInput));
+          const movedToBackground = new Promise<Result>((resolve) => {
+            if (jobs) this.detachers.set(id, () => detach(resolve));
+          });
+          return Promise.race([execution, movedToBackground]);
         }, signal);
         if (!result) throw new Error(`Tool "${name}" returned no result`);
       } catch (err) {
@@ -1094,6 +1145,9 @@ export class AgentLoop implements AgentBackend {
         if (!signal.aborted && this.runState?.options.throwToolErrors) throw err;
         const message = err instanceof Error ? err.message : String(err);
         result = { content: message, exitCode: 1, isError: true };
+      } finally {
+        this.detachers.delete(id);
+        if (!detached) signal.removeEventListener("abort", onRunAbort);
       }
 
       if (tool.modifiesFiles && typeof args.path === "string" && !result.isError) {

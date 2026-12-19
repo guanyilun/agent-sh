@@ -1,3 +1,4 @@
+/** Background work the agent started: status, result, and whether it has been read and announced. */
 export type JobStatus = "running" | "done" | "failed" | "cancelled";
 
 export interface JobOutcome { content: string; isError: boolean }
@@ -56,7 +57,7 @@ export class JobTable {
   /** Marks the result as delivered and returns it for a tool result. */
   read(job: Job): string {
     job.read = true;
-    return `Run #${job.id} (${job.label}) ${job.status} after ${duration(job)}:\n\n${job.result || "(no response)"}`;
+    return `#${job.id} (${job.label}) ${job.status} after ${duration(job)}:\n\n${job.result || "(no response)"}`;
   }
 
   /** Resolves when every job has settled, the timeout passes, or the signal aborts. */

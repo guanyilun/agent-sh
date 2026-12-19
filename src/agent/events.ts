@@ -59,6 +59,10 @@ declare module "../core/event-bus.js" {
     "agent:pending-work": { count: number };
     /** Emit when that count may have changed. */
     "agent:pending-work-changed": Record<string, never>;
+    /** Background job counts changed (started, finished, read or cleared). */
+    "agent:jobs-changed": { running: number; unread: number };
+    /** Move running tool calls to the background; omit the id for every running call. */
+    "agent:tool-detach": { toolCallId?: string };
     "agent:cancelled": Record<string, never>;
     "agent:error": { message: string };
 
