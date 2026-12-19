@@ -12,6 +12,11 @@ export interface BackgroundJobs {
   /** `peek` returns output so far, for `jobs output` on a running job. */
   start(label: string, work: JobWork, opts?: { peek?: () => string }): Job;
   list(): Job[];
+  get(id: number): Job | undefined;
+  /** Output so far of a running job that can report it. */
+  peek(id: number): string;
+  /** Stops a running job; false if there is no such running job. */
+  cancel(id: number): boolean;
   /** Off: finishing shows a notice instead of waking the agent, and isn't pending work. */
   setWake(enabled: boolean): void;
 }
@@ -164,6 +169,14 @@ function createBackgroundJobs(ctx: HostContext, agent: Pick<AgentSurface, "regis
       return job;
     },
     list: () => jobs.list(),
+    get: (id) => jobs.get(id),
+    peek: (id) => peeks.get(id)?.() ?? "",
+    cancel(id) {
+      const job = jobs.get(id);
+      if (!job || job.status !== "running") return false;
+      jobs.cancel(job);
+      return true;
+    },
     setWake(enabled) { wakeEnabled = enabled; changed(); },
   };
 }

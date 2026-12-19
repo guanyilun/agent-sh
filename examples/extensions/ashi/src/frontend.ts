@@ -31,6 +31,8 @@ import { applyOutputMode } from "./terminal-mode.js";
 import type { MultiSessionStore } from "./multi-session-store.js";
 import { stripContextWrappers, type SessionEntry } from "agent-sh/session-store";
 import { formatSessionRow } from "./session-commands.js";
+import { formatJobOutput, formatJobRow } from "./jobs-picker.js";
+import type { BackgroundJobs } from "agent-sh/agent/background-jobs";
 import { resumeSession } from "./session-commands.js";
 import { applyBranchMessages } from "./commands.js";
 import type { Capture, NestedDiff } from "./capture.js";
@@ -1023,6 +1025,11 @@ export function mountAshi(
 
   bus.on("agent:jobs-changed", (jobs) => {
     statusFooter.update({ jobs });
+    // Keep an open picker in step with jobs that start, finish or are cancelled.
+    if (activeJobsPicker && jobsRepopulate) {
+      const keep = selectedJobIndex();
+      jobsRepopulate(keep);
+    }
     app.requestRender();
   });
 
@@ -1236,6 +1243,70 @@ export function mountAshi(
     app.requestRender();
   };
 
+  // /jobs with no arguments opens a live picker; "/jobs cancel <id>" still goes to core.
+  let activeJobsPicker: SelectView | null = null;
+  let jobsRepopulate: ((keepIndex?: number) => boolean) | null = null;
+  let jobsClose: (() => void) | null = null;
+  const jobService = () => ctx.call("jobs:service") as BackgroundJobs | undefined;
+  const jobsNewestFirst = (): ReturnType<BackgroundJobs["list"]> => [...(jobService()?.list() ?? [])].reverse();
+  const selectedJobIndex = (): number => {
+    const id = activeJobsPicker?.getSelectedItem()?.value;
+    return Math.max(0, jobsNewestFirst().findIndex((j) => String(j.id) === id));
+  };
+
+  const openJobsPicker = (): void => {
+    if (pickerOpen) return;
+    const service = jobService();
+    const hint = new InfoLine(renderer, "↑↓ move · enter: show output · x: cancel · esc: close");
+
+    const close = (): void => {
+      if (activeJobsPicker) app.footerSlot.removeChild(activeJobsPicker.node);
+      app.footerSlot.removeChild(hint.node);
+      activeJobsPicker = null;
+      jobsRepopulate = null;
+      jobsClose = null;
+      pickerOpen = false;
+      app.focusInput();
+      app.requestRender();
+    };
+
+    const populate = (keepIndex?: number): boolean => {
+      if (activeJobsPicker) app.footerSlot.removeChild(activeJobsPicker.node);
+      const jobs = jobsNewestFirst();
+      if (jobs.length === 0) { activeJobsPicker = null; return false; }
+      const items: SelectItem[] = jobs.map((j) => ({ value: String(j.id), label: formatJobRow(j) }));
+      const picker = app.createSelectList(items, { visibleRows: 12 });
+      if (keepIndex !== undefined) picker.setSelectedIndex(Math.min(keepIndex, items.length - 1));
+      picker.onSelect((item) => {
+        const job = service?.get(Number(item.value));
+        close();
+        if (!job || !service) return;
+        const view = renderer.text({ paddingX: 1 });
+        view.setLines(formatJobOutput(job, service.peek(job.id)));
+        appendEntry(renderer.spacer(1), { t: "plain" });
+        appendEntry(view.node, { t: "plain" });
+        app.requestRender();
+      });
+      picker.onCancel(close);
+      activeJobsPicker = picker;
+      app.footerSlot.addChild(picker.node);
+      app.setFocus(picker.node);
+      return true;
+    };
+
+    app.footerSlot.addChild(hint.node);
+    if (!populate()) {
+      app.footerSlot.removeChild(hint.node);
+      bus.emit("ui:info", { message: "No background jobs." });
+      return;
+    }
+    pickerOpen = true;
+    jobsRepopulate = populate;
+    jobsClose = close;
+    app.requestRender();
+  };
+  ctx.adviseCommand("jobs", (next, args) => (args.trim() ? next(args) : openJobsPicker()));
+
   const toggleThinking = (): void => {
     hideThinking = !hideThinking;
     // Reasoning isn't persisted; toggle live controllers instead of rebuilding.
@@ -1300,6 +1371,14 @@ export function mountAshi(
         bus.emit("shell:pty-write", { data: "\x03" });
         return { consume: true };
       }
+    }
+    if (activeJobsPicker && key.matches("x")) {
+      const id = Number(activeJobsPicker.getSelectedItem()?.value);
+      const keep = selectedJobIndex();
+      if (!jobService()?.cancel(id)) bus.emit("ui:info", { message: `#${id} isn't running.` });
+      else if (!jobsRepopulate?.(keep)) jobsClose?.();
+      app.requestRender();
+      return { consume: true };
     }
     if (activeSessionPicker && key.matches("d")) {
       const selected = activeSessionPicker.getSelectedItem();
