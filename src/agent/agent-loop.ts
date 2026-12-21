@@ -679,6 +679,18 @@ export class AgentLoop implements AgentBackend {
     }
   }
 
+  // Warn once per model that compaction is using the fallback window.
+  private warnedNoWindow = new Set<string>();
+  private warnUnknownContextWindow(): void {
+    const m = this.activeModel;
+    const key = `${m.provider}:${m.id}`;
+    if (m.contextWindow !== undefined || this.warnedNoWindow.has(key)) return;
+    this.warnedNoWindow.add(key);
+    this.bus.emit("ui:info", {
+      message: `${key} declares no contextWindow; auto-compaction assumes ${DEFAULT_CONTEXT_WINDOW.toLocaleString()} tokens. Set contextWindow for this model in settings.json.`,
+    });
+  }
+
   private emitIdentity(): void {
     const m = this.activeModel;
     this.bus.emit("agent:info", {
@@ -1320,6 +1332,7 @@ export class AgentLoop implements AgentBackend {
       // Auto-compact when total context approaches the window limit.
       const totalEstimate = this.conversation.estimatePromptTokens();
       const contextWindow = this.activeModel.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+      this.warnUnknownContextWindow();
       const s = this.settings();
       const threshold = Math.floor(
         (contextWindow - RESPONSE_RESERVE) * s.autoCompactThreshold,
