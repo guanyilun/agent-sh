@@ -8,8 +8,13 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-21
+
 ### Added
 
+- Native Anthropic provider on the Messages API, replacing the
+  OpenAI-compatibility shim: prompt caching, adaptive thinking with effort, and
+  thinking blocks replayed across turns (#298, #302).
 - ashi: `/jobs` opens a live picker of background jobs; Enter shows a job's
   output and `x` cancels it.
 - Background jobs. `bash` takes `run_in_background` (main agent only): the
@@ -26,8 +31,60 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `auth list` and `auth logout codex` manage that shared sign-in. Browser or
   device login is selected by default based on whether the command runs over SSH.
   `--browser` and `--device` choose explicitly.
+- ashi: a light theme. `ashi.theme` defaults to `auto`, which detects the
+  terminal background at startup; `light`, `dark` and `terminal` (inherit the
+  terminal's ANSI palette) choose explicitly (#311).
+- subagents, for long workflows (#297, #299):
+  - Roles: `Agent(role=...)`, `run(role=...)` and `ask(role=...)` take model,
+    provider and thinking from `subagents.roles` in settings or `config.roles`.
+    A model name that is a role resolves through it, a role may alias another,
+    and a role missing from a run's table is looked up in freshly read settings
+    (#307).
+  - Model ids may name their provider (`"flatiron:moonshotai/Kimi-K3"`). A
+    turn's model override without a provider no longer inherits the agent's.
+  - `config.concurrency` may be a dict of pools keyed by `provider:model`,
+    provider or model, with a default. `subagents.globalConcurrency` holds
+    limits shared by every run of the user as lock files under
+    `<AGENT_SH_HOME>/global-slots` (#305, #306).
+  - `config.retry` (`windowMin`, `firstCall`) sets the transient-failure retry
+    window; "overloaded" and 504 are now transient. A call that sends nothing is
+    given up after `firstByteTimeoutMs`.
+  - Steering a running agent: `Agent.steer()`, `config.steerDir`
+    (`<label>.steer.md`, polled every 15 s), and `config.control`, a run's
+    owner-only control socket for status and steering. `Agent.steers()` lists
+    delivered steers.
+  - A conversation continues in a later run from its transcripts
+    (`history_from`, `run_id`), and a turn that fails part-way keeps its
+    finished steps.
+  - `env=` runs an agent's environment setup before each of its shell commands.
+  - `context_tokens` compacts a run once its prompt passes a chosen size.
+  - Transcripts name each agent and each response's model; `event()` logs the
+    program's decisions to `events.jsonl`.
+- sandbox: `policy` may be a list of rule files, all applied (#300).
 
 ### Changed
+
+- sandbox: each agent command runs in its own nested bubblewrap. Credentials
+  and agent-sh's own records (keys, sign-ins, transcripts) are hidden from it,
+  writes go only to the agent's write roots, and `net: false` cuts agents'
+  commands off the network without affecting model calls. File tools hide the
+  same paths on every platform (#300, #301).
+- The cached login environment is captured from a minimal environment, so the
+  launching process's variables no longer leak into later runs; agent commands
+  no longer see `$XDG_RUNTIME_DIR` (#301).
+- A reply whose reasoning used all of `max_tokens` is retried within the turn
+  (up to twice, two reasoning levels lower each time) instead of ending it and
+  losing the turn's work. The descent stays within the model's declared
+  reasoning levels (#304, #312).
+- subagents: a shaped run cut at its step limit or token budget fails with
+  `RunCut` instead of returning partial text as an answer; `on_cut="extract"`
+  keeps the old behaviour. An answer off its shape is repaired when nothing is
+  lost, else refused with the shape spelled out.
+- Progress lines keep a command's arguments, shortening long paths and cutting
+  long details in the middle (#301).
+- `/model` completion ranks the active, same-provider and configured models
+  first.
+- OpenRouter's default model is `deepseek/deepseek-v4.1-flash-1017`.
 
 - ashi folds the agent's tool calls between two pieces of prose into a header
   with counts and a row for the latest call. `Ctrl+O` expands the latest turn;
@@ -42,6 +99,15 @@ Releases before this file are recorded in the git tags and GitHub releases.
   it cuts at the last safe point before it, or skips compaction if there is none.
 - ashi's build keeps `dist/cli.js` executable, so a linked `ashi` still runs
   after a clean rebuild.
+- A model with no declared `contextWindow` now gets a one-time notice that
+  auto-compaction is assuming the 60k fallback, which made it compact far too
+  early (#317).
+- `agent-sh run` resume reads the journal line by line; a journal too large for
+  one string no longer replays nothing and silently reruns every call (#303).
+- subagents: an `Optional` dataclass field the agent left out is `None` instead
+  of failing the answer.
+- sandbox: symlinked home entries stay writable under `--home` with bubblewrap
+  (#308).
 
 ## [0.17.0] - 2026-11-05
 
