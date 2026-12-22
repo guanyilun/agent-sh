@@ -1404,6 +1404,10 @@ export function mountAshi(
     app.requestRender();
   };
 
+  let activeTasksPicker: SelectView | null = null;
+  let tasksClose: (() => void) | null = null;
+  const canControlTasks = (): boolean => ctx.list().includes("agent:task-cancel");
+
   const openTasksPicker = (): void => {
     if (pickerOpen) return;
     const tasks = [...recentTasks.values()].reverse();
@@ -1411,12 +1415,14 @@ export function mountAshi(
       bus.emit("ui:info", { message: "No subagents have run yet." });
       return;
     }
-    const hint = new InfoLine(renderer, "↑↓ move · enter: show transcript · esc: close");
+    const hint = new InfoLine(renderer, `↑↓ move · enter: show transcript${canControlTasks() ? " · s: steer · x: cancel" : ""} · esc: close`);
     const items: SelectItem[] = tasks.map((t) => ({ value: t.id, label: formatTaskRow(t, 100) }));
     const picker = app.createSelectList(items, { visibleRows: 12 });
     const close = (): void => {
       app.footerSlot.removeChild(picker.node);
       app.footerSlot.removeChild(hint.node);
+      activeTasksPicker = null;
+      tasksClose = null;
       pickerOpen = false;
       app.focusInput();
       app.requestRender();
@@ -1431,8 +1437,34 @@ export function mountAshi(
     app.footerSlot.addChild(hint.node);
     app.footerSlot.addChild(picker.node);
     app.setFocus(picker.node);
+    activeTasksPicker = picker;
+    tasksClose = close;
     pickerOpen = true;
     app.requestRender();
+  };
+
+  /** `x` in /tasks: stop the selected agent alone; the rest of its run goes on. */
+  const cancelSelectedTask = (): void => {
+    const task = recentTasks.get(activeTasksPicker?.getSelectedItem()?.value ?? "");
+    tasksClose?.();
+    if (!task) return;
+    const ok = ctx.call("agent:task-cancel", task.id) as boolean;
+    bus.emit("ui:info", { message: ok ? `Cancelling ${task.label}.` : `${task.label} isn't running.` });
+  };
+
+  /** `s` in /tasks: a message for the selected agent, delivered after its current tool call. */
+  const steerSelectedTask = async (): Promise<void> => {
+    const task = recentTasks.get(activeTasksPicker?.getSelectedItem()?.value ?? "");
+    tasksClose?.();
+    if (!task) return;
+    if (!isLive(recentTasks.get(task.id) ?? task)) {
+      bus.emit("ui:info", { message: `${task.label} isn't running.` });
+      return;
+    }
+    const text = await inputPrompt.prompt({ title: `steer ${task.label} · enter: send · esc: cancel` });
+    if (!text?.trim()) return;
+    const ok = ctx.call("agent:task-steer", task.id, text) as boolean;
+    bus.emit("ui:info", { message: ok ? `Sent to ${task.label}; it sees it after its current step.` : `${task.label} isn't running any more.` });
   };
   ctx.registerCommand("tasks", "Pick a subagent to show its transcript", () => openTasksPicker());
 
@@ -1500,6 +1532,12 @@ export function mountAshi(
         bus.emit("shell:pty-write", { data: "\x03" });
         return { consume: true };
       }
+    }
+    if (activeTasksPicker && canControlTasks() && (key.matches("x") || key.matches("s"))) {
+      if (key.matches("x")) cancelSelectedTask();
+      else void steerSelectedTask();
+      app.requestRender();
+      return { consume: true };
     }
     if (activeJobsPicker && key.matches("x")) {
       const id = Number(activeJobsPicker.getSelectedItem()?.value);

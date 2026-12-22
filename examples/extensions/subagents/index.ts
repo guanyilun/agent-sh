@@ -49,6 +49,7 @@ const BACKGROUND_PARAM = {
 const PARENT_CONTEXT_CHARS = 12_000;
 /** Above this, fan-out answers are clipped to a share each; `resume` re-reads one in full. */
 const FANOUT_RESULT_CHARS = 24_000;
+const CANCELLED_BY_USER = "cancelled by the user";
 
 interface TaskSpec { agent?: string; label?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number }
 
@@ -101,6 +102,8 @@ interface RunExtras {
   onHistory?: (messages: unknown[]) => void;
   onMeta?: (meta: SubagentRunMeta) => void;
   steer?: () => string[];
+  /** Where a steer from the user goes; without it the run keeps its own queue. */
+  inject?: (text: string) => void;
   onDegraded?: (reason: "iterations" | "budget") => void;
   /** Where its live row shows (agent:task-update). */
   owner?: TaskOwner;
@@ -176,6 +179,8 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
   // Live rows and recent transcripts for frontends (agent:task-update, agent:task-transcript).
   const taskStore = new TaskStore(bus);
   ctx.define("agent:task-transcript", (id: string) => taskStore.transcript(id));
+  ctx.define("agent:task-cancel", (id: string) => taskStore.cancel(id));
+  ctx.define("agent:task-steer", (id: string, text: string) => taskStore.steer(id, text));
   jobs.setWake(settings.backgroundWake !== false);
 
   // Other extensions add agents and workflows by advising these handlers (see README).
@@ -697,8 +702,15 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     ].filter(Boolean).join("\n\n");
 
     const meta: SubagentRunMeta = {};
+    // The user can stop this agent alone, or steer it, from a frontend (agent:task-cancel, agent:task-steer).
+    const own = new AbortController();
+    const runSignal = signal ? AbortSignal.any([signal, own.signal]) : own.signal;
+    const userSteers: string[] = [];
     // Opened here, right before the try that settles it, so a row never stays queued.
-    const task = taskStore.open(extra.owner, given.label ?? given.agent ?? "ad-hoc", modelName);
+    const task = taskStore.open(extra.owner, given.label ?? given.agent ?? "ad-hoc", modelName, {
+      cancel: () => own.abort(),
+      steer: (text) => { if (extra.inject) extra.inject(text); else userSteers.push(text); },
+    });
     const slot = slotFor(spec, def);
     await slot.acquire();
     let heldGlobal: Release | undefined;
@@ -706,8 +718,8 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     try {
       // the run's own slot first, then a global one, so a run's queued calls do not hold global slots
       const globalKey = globalSlots.keyFor(spec.provider, spec.model ?? def?.model);
-      if (globalKey) heldGlobal = await globalSlots.acquire(globalKey, signal);
-      if (signal?.aborted) throw new Error("cancelled");
+      if (globalKey) heldGlobal = await globalSlots.acquire(globalKey, runSignal);
+      if (runSignal.aborted) throw new Error("cancelled");
       extra.onStart?.();
       task.running();
       text = await runSubagent({
@@ -717,7 +729,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         systemPrompt,
         task: spec.task,
         model: spec.model ?? def?.model,
-        signal,
+        signal: runSignal,
         maxIterations: spec.maxSteps ?? def?.maxIterations ?? settings.maxIterations,
         // live: a file the workflow rewrites; read before every model call, shown as dynamic context (outside the
         // cached prefix).  Empty or missing adds nothing.
@@ -741,22 +753,24 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         retryFirstCall,
         firstByteTimeoutMs: FIRST_BYTE_MS,
         contextTokens: spec.contextTokens,
-        steer: extra.steer,
+        steer: () => [...userSteers.splice(0), ...(extra.steer?.() ?? [])],
       });
       if (meta.messages) extra.onHistory?.(meta.messages);
       extra.onMeta?.(meta);
       if (meta.degraded === "iterations" || meta.degraded === "budget") extra.onDegraded?.(meta.degraded);
     } catch (err) {
-      task.finish(signal?.aborted ? "cancelled" : "failed", signal?.aborted ? undefined : err instanceof Error ? err.message : String(err));
-      throw err;
+      task.finish(runSignal.aborted ? "cancelled" : "failed", runSignal.aborted ? undefined : err instanceof Error ? err.message : String(err));
+      throw own.signal.aborted && !signal?.aborted ? new Error(CANCELLED_BY_USER) : err;
     } finally {
       heldGlobal?.();
       slot.release();
     }
     const why = meta.degraded === "iterations" ? "step limit reached" : meta.degraded === "budget" ? "token budget reached" : undefined;
-    const status = signal?.aborted ? "cancelled" : why ? "stopped" : "done";
+    const status = runSignal.aborted ? "cancelled" : why ? "stopped" : "done";
     task.finish(status, why);
     progress?.(why && status === "stopped" ? `stopped: ${why}` : status);
+    // Stopped by the user alone: an error, so neither a fan-out nor a workflow takes its partial text for an answer.
+    if (own.signal.aborted && !signal?.aborted) throw new Error(CANCELLED_BY_USER);
     return text;
   }
 

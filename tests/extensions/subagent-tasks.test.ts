@@ -83,3 +83,84 @@ test("each task keeps a transcript that frontends read through agent:task-transc
     assert.equal(s.h.call("agent:task-transcript", "nope"), undefined);
   } finally { s.cleanup(); }
 });
+
+test("the user can cancel one subagent of a fan-out; the others finish", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  const s = setup({ reply: async (o) => { if (lastUser(o) === "slow") await held; return { content: `did ${lastUser(o)}` }; } });
+  try {
+    const tasks = collect(s);
+    const run = s.run({ tasks: [{ task: "slow" }, { agent: "scout", task: "quick" }] }, undefined, { toolCallId: "c" });
+    await tick();
+    const slow = tasks.last().find((t) => t.label === "ad-hoc")!;
+    assert.equal(s.h.call("agent:task-cancel", slow.id), true);
+    release();
+    const r = await run;
+    assert.match(String(r.content), /1 done, 1 failed/);
+    assert.match(String(r.content), /cancelled by the user/);
+    assert.match(String(r.content), /did quick/);
+    assert.deepEqual(tasks.last().map((t) => t.status), ["cancelled", "done"]);
+    // finished: nothing left to cancel or steer
+    assert.equal(s.h.call("agent:task-cancel", slow.id), false);
+    assert.equal(s.h.call("agent:task-steer", slow.id, "hi"), false);
+  } finally { s.cleanup(); }
+});
+
+test("a steer from the user reaches the running subagent between tool rounds", async () => {
+  let turn = 0;
+  let steered!: () => void;
+  const waitSteer = new Promise<void>((r) => { steered = r; });
+  const seen: string[] = [];
+  const s = setup({ reply: async (o) => {
+    seen.push(o.messages.map((m) => String(m.content)).join("\n"));
+    if (++turn === 1) { await waitSteer; return call("grep", { pattern: "x" }); }
+    return { content: "ok" };
+  } });
+  try {
+    const tasks = collect(s);
+    const run = s.run({ agent: "scout", task: "look" }, undefined, { toolCallId: "c" });
+    await tick();
+    assert.equal(s.h.call("agent:task-steer", tasks.last()[0]!.id, "check the tests too"), true);
+    steered();
+    await run;
+    assert.match(seen[1]!, /check the tests too/);
+  } finally { s.cleanup(); }
+});
+
+test("a workflow step can be steered and cancelled by the user", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  let turn = 0;
+  const seen: string[] = [];
+  const s = setup({ reply: async (o) => {
+    seen.push(o.messages.map((m) => String(m.content)).join("\n"));
+    if (++turn === 1) { await held; return call("grep", { pattern: "x" }); }
+    return { content: "ok" };
+  } });
+  try {
+    const tasks = collect(s);
+    writeFileSync(join(s.root, "workflows", "one.ts"), 'export default async ({ run }) => run(null, "work", { label: "worker" });');
+    const r1 = s.exec("run_workflow", { name: "one" }, undefined, { toolCallId: "w" });
+    await tick();
+    assert.equal(s.h.call("agent:task-steer", tasks.last()[0]!.id, "mind the edge case"), true);
+    release();
+    await r1;
+    assert.match(seen[1]!, /mind the edge case/);
+
+    turn = 0;
+    let release2!: () => void;
+    const held2 = new Promise<void>((r) => { release2 = r; });
+    const s2 = setup({ reply: async () => { await held2; return { content: "late" }; } });
+    try {
+      const t2 = collect(s2);
+      writeFileSync(join(s2.root, "workflows", "one.ts"), 'export default async ({ run }) => run(null, "work", { label: "worker" });');
+      const r2 = s2.exec("run_workflow", { name: "one" }, undefined, { toolCallId: "w2" });
+      await tick();
+      s2.h.call("agent:task-cancel", t2.last()[0]!.id);
+      release2();
+      const out = await r2;
+      assert.equal(out.isError, true);
+      assert.match(String(out.content), /cancelled by the user/);
+    } finally { s2.cleanup(); }
+  } finally { s.cleanup(); }
+});

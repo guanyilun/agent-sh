@@ -84,7 +84,7 @@ The current thinking level is shown in the footer as `[level]` next to the model
 
 `Ctrl+B` hands running tool calls to background jobs: the agent's turn goes on (or ends) while they keep running, and the agent is told when they finish. The footer shows `⧗ N jobs` while jobs run and `N finished` until the agent reads their results; `/jobs` opens a picker of jobs, newest first and kept up to date: Enter shows a job's output (so far, while it runs), `x` cancels it. `/jobs cancel <id>` still works without the picker. Inside tmux, Ctrl+B is the prefix key, so press it twice.
 
-Subagents show live: while `spawn_agent` or `run_workflow` runs, its block lists one row per agent (status, model, current tool call, tokens, time). Background runs show the same rows above the input. `/tasks` picks one of this session's subagents and shows its conversation: the task, its prose, each tool call and the start of each result.
+Subagents show live: while `spawn_agent` or `run_workflow` runs, its block lists one row per agent (status, model, current tool call, tokens, time). Background runs show the same rows above the input. `/tasks` picks one of this session's subagents. Enter shows its conversation: the task, its prose, each tool call and the start of each result. On a running agent, `s` sends it a message, which it sees after its current step, and `x` cancels that agent alone: the rest of its fan-out or workflow goes on, and the cancelled agent reports "cancelled by the user".
 
 Typing `/` (commands) or `@` (files) opens a suggestion popup: ↑/↓ to move, Tab or Enter to accept, Esc to dismiss.
 
