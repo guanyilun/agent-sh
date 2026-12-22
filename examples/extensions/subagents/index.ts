@@ -28,7 +28,7 @@ import { isPython, pythonModule } from "./python.js";
 import { writeRootsVerdict } from "./write-roots.js";
 import { clipMiddle, FinishedSubagents } from "./finished.js";
 import { clipDetail, shortenPaths } from "./describe.js";
-import { openTask, type TaskOwner } from "./tasks.js";
+import { TaskStore, type TaskOwner } from "./tasks.js";
 
 export type { Workflow, WorkflowApi, RunSpec, JsonSchema } from "./workflow-types.js";
 export type { AgentRegistration } from "./agents.js";
@@ -173,6 +173,9 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
   // Background runs share core's job table: status in context, results via the jobs tool,
   // and a short note that wakes the agent only when it's idle with unread results.
   const jobs = ensureBackgroundJobs(ctx, ctx.agent);
+  // Live rows and recent transcripts for frontends (agent:task-update, agent:task-transcript).
+  const taskStore = new TaskStore(bus);
+  ctx.define("agent:task-transcript", (id: string) => taskStore.transcript(id));
   jobs.setWake(settings.backgroundWake !== false);
 
   // Other extensions add agents and workflows by advising these handlers (see README).
@@ -695,7 +698,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
 
     const meta: SubagentRunMeta = {};
     // Opened here, right before the try that settles it, so a row never stays queued.
-    const task = openTask(bus, extra.owner, given.label ?? given.agent ?? "ad-hoc", modelName);
+    const task = taskStore.open(extra.owner, given.label ?? given.agent ?? "ad-hoc", modelName);
     const slot = slotFor(spec, def);
     await slot.acquire();
     let heldGlobal: Release | undefined;
@@ -728,7 +731,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
           task.tokens(total);
           extra.onUsage?.(total, u.cached_tokens, { ...u, model: modelName, provider: spec.provider ?? "default" });
         },
-        onMessage: extra.onMessage as SubagentOptions["onMessage"],
+        onMessage: (m) => { task.message(m); extra.onMessage?.(m as unknown as Record<string, unknown>); },
         shouldStop: extra.shouldStop,
         history: extra.history as SubagentOptions["history"],
         requestHeaders: requestHeadersFor(spec, def, systemPrompt, extra.history),

@@ -479,7 +479,7 @@ export default function agentBackend(ctx: ExtensionContext): void {
 }
 
 export type { AgentBackend } from "./types.js";
-export type { TaskSnapshot } from "./events.js";
+export type { TaskMessage, TaskSnapshot } from "./events.js";
 export type { ToolDefinition, ToolResult, ToolDisplayInfo } from "./types.js";
 export { AgentLoop } from "./agent-loop.js";
 export { ToolRegistry } from "./tool-registry.js";

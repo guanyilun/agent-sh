@@ -33,6 +33,7 @@ import { stripContextWrappers, type SessionEntry } from "agent-sh/session-store"
 import { formatSessionRow } from "./session-commands.js";
 import { formatJobOutput, formatJobRow } from "./jobs-picker.js";
 import { formatTaskRow, isLive, type TaskSnapshot } from "./task-rows.js";
+import { formatTaskTranscript, type TaskMessage } from "./task-transcript.js";
 import type { BackgroundJobs } from "agent-sh/agent/background-jobs";
 import { resumeSession } from "./session-commands.js";
 import { applyBranchMessages } from "./commands.js";
@@ -935,7 +936,16 @@ export function mountAshi(
     }
   }
 
+  // Every task seen this process, for /tasks; the oldest go first.
+  const recentTasks = new Map<string, TaskSnapshot>();
+  const RECENT_TASKS = 100;
+
   bus.on("agent:task-update", (t) => {
+    recentTasks.set(t.id, t);
+    for (const old of recentTasks.keys()) {
+      if (recentTasks.size <= RECENT_TASKS) break;
+      recentTasks.delete(old);
+    }
     const id = t.toolCallId;
     if (id && !t.background && activeTools.get(id)?.kind === "pair") {
       let tasks = callTasks.get(id);
@@ -1376,6 +1386,55 @@ export function mountAshi(
     app.requestRender();
   };
   ctx.adviseCommand("jobs", (next, args) => (args.trim() ? next(args) : openJobsPicker()));
+
+  /** Shows a subagent's conversation so far, from its producer's agent:task-transcript. */
+  const showTaskTranscript = (task: TaskSnapshot): void => {
+    const messages = ctx.list().includes("agent:task-transcript")
+      ? (ctx.call("agent:task-transcript", task.id) as TaskMessage[] | undefined)
+      : undefined;
+    if (!messages) {
+      bus.emit("ui:info", { message: `No transcript kept for ${task.label} (${task.id}).` });
+      return;
+    }
+    const view = renderer.text({ paddingX: 1 });
+    const snapshot = [...messages];
+    view.setRenderFn((width) => formatTaskTranscript(task, snapshot, Math.max(1, width - 2)));
+    appendEntry(renderer.spacer(1), { t: "plain" });
+    appendEntry(view.node, { t: "plain" });
+    app.requestRender();
+  };
+
+  const openTasksPicker = (): void => {
+    if (pickerOpen) return;
+    const tasks = [...recentTasks.values()].reverse();
+    if (tasks.length === 0) {
+      bus.emit("ui:info", { message: "No subagents have run yet." });
+      return;
+    }
+    const hint = new InfoLine(renderer, "↑↓ move · enter: show transcript · esc: close");
+    const items: SelectItem[] = tasks.map((t) => ({ value: t.id, label: formatTaskRow(t, 100) }));
+    const picker = app.createSelectList(items, { visibleRows: 12 });
+    const close = (): void => {
+      app.footerSlot.removeChild(picker.node);
+      app.footerSlot.removeChild(hint.node);
+      pickerOpen = false;
+      app.focusInput();
+      app.requestRender();
+    };
+    picker.onSelect((item) => {
+      close();
+      // The latest snapshot: the agent may have moved on while the picker was open.
+      const task = recentTasks.get(item.value);
+      if (task) showTaskTranscript(task);
+    });
+    picker.onCancel(close);
+    app.footerSlot.addChild(hint.node);
+    app.footerSlot.addChild(picker.node);
+    app.setFocus(picker.node);
+    pickerOpen = true;
+    app.requestRender();
+  };
+  ctx.registerCommand("tasks", "Pick a subagent to show its transcript", () => openTasksPicker());
 
   const toggleThinking = (): void => {
     hideThinking = !hideThinking;

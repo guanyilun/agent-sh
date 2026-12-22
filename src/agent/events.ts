@@ -29,6 +29,15 @@ export interface TaskSnapshot {
   endedAt?: number;
 }
 
+/** One message of a task's conversation, from `ctx.call("agent:task-transcript", id)` when its producer keeps one. */
+export interface TaskMessage {
+  role: "user" | "assistant" | "tool";
+  content: string;
+  toolCalls?: { id?: string; name: string; arguments: string }[];
+  toolName?: string;
+  isError?: boolean;
+}
+
 declare module "../core/event-bus.js" {
   interface BusEvents {
     /** Sync pipe: extensions append core tool names; unioned with settings.coreTools. */

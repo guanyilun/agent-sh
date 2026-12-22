@@ -66,3 +66,20 @@ test("workflow steps report under the run_workflow call with their labels", asyn
     assert.deepEqual(tasks.last().map((t) => [t.label, t.status, t.toolCallId]), [["planner", "done", "wf-1"], ["builder", "done", "wf-1"]]);
   } finally { s.cleanup(); }
 });
+
+test("each task keeps a transcript that frontends read through agent:task-transcript", async () => {
+  let turn = 0;
+  const s = setup({ reply: () => (++turn === 1 ? call("grep", { pattern: "foo" }) : { content: "found it" }) });
+  try {
+    const tasks = collect(s);
+    await s.run({ agent: "scout", task: "look" }, undefined, { toolCallId: "c1" });
+    const [t] = tasks.last();
+    const messages = s.h.call("agent:task-transcript", t!.id) as { role: string; content: string; toolCalls?: { name: string }[] }[];
+    assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "tool", "assistant"]);
+    assert.equal(messages[0]!.content.includes("look"), true);
+    assert.equal(messages[1]!.toolCalls![0]!.name, "grep");
+    assert.equal(messages[2]!.content, "grep ran");
+    assert.equal(messages[3]!.content, "found it");
+    assert.equal(s.h.call("agent:task-transcript", "nope"), undefined);
+  } finally { s.cleanup(); }
+});

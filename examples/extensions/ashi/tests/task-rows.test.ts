@@ -95,3 +95,32 @@ test("compact segments show the latest call's live rows until it completes", () 
   seg.complete("1", 0);
   assert.equal(lines(seg.node).length, 3);
 });
+
+test("a transcript shows the task, prose, each tool call by its telling argument, and the head of each result", async () => {
+  const { formatTaskTranscript, describeArgs } = await import("../src/task-transcript.js");
+  assert.equal(describeArgs('{"pattern":"needle","path":"src"}'), "src");
+  assert.equal(describeArgs('{"command":"make   test"}'), "make test");
+  assert.equal(describeArgs("not json"), "not json");
+  const out = formatTaskTranscript(task({ status: "done", endedAt: NOW }), [
+    { role: "user", content: "find the bug" },
+    { role: "assistant", content: "Looking.", toolCalls: [{ name: "bash", arguments: '{"command":"grep -n x a.ts"}' }] },
+    { role: "tool", content: "1: x\n2: x\n3: x\n4: x\n5: x", toolName: "bash" },
+    { role: "tool", content: "boom", toolName: "read", isError: true },
+    { role: "assistant", content: "It is on line 3." },
+  ], 80).map(strip);
+  assert.match(out[0]!, /^✓ critic {2}sonnet/);
+  assert.deepEqual(out.slice(1), [
+    "task › find the bug",
+    "",
+    "Looking.",
+    "▸ bash grep -n x a.ts",
+    "  └ 1: x",
+    "    2: x",
+    "    3: x",
+    "    … 2 more lines",
+    "  └ boom",
+    "",
+    "It is on line 3.",
+  ]);
+  assert.match(formatTaskTranscript(task({}), [], 80).map(strip).join("\n"), /no messages yet[\s\S]*still running/);
+});
