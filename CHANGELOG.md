@@ -8,6 +8,35 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-22
+
+0.18.0 was tagged but never reached npm: its publish was refused because the
+npm token had expired. 0.18.1 is the first 0.18 release on npm. It has all of
+0.18.0's changes below, plus these.
+
+### Added
+
+- Live subagent state for frontends. Subagents emit `agent:task-update` with a
+  full snapshot (status, current tool call, tokens, timing) whenever an agent
+  changes, and tools receive their call's `toolCallId` in the execution
+  context. ashi shows one row per agent in the tool block that started it, and
+  agents running in the background above the input (#320).
+- ashi: `/tasks` lists this session's subagents. Enter shows an agent's
+  transcript, `s` sends a running agent a message and `x` cancels it alone; the
+  rest of its fan-out or workflow goes on (#320).
+- subagents: `agent:task-transcript`, `agent:task-cancel` and
+  `agent:task-steer` handlers, for any frontend (#320).
+- latex-images: where inline images can't show (iTerm2, WezTerm,
+  Terminal.app), inline math is written as Unicode text, e.g. `3×10⁻¹¹`.
+  `"latex-images": { "inlineUnicode": false }` turns it off (#321).
+
+### Fixed
+
+- ashi keeps a folded tool row on one line when its command spans several
+  lines (#319).
+- latex-images no longer reads the `$` of display math left as text as inline
+  math (#321).
+
 ## [0.18.0] - 2026-12-21
 
 ### Added
