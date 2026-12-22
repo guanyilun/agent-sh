@@ -722,6 +722,8 @@ bus.onPipe("agent:response-chunk", (e) => ({
 agent-sh -e ./examples/extensions/latex-images.ts
 ```
 
+In ashi, inline `$…$` math shows as images only in terminals with kitty's graphics protocol (kitty, Ghostty). Everywhere else (iTerm2, WezTerm, Terminal.app), simple inline math is written as Unicode text instead: `$3\times10^{-11}$` becomes `3×10⁻¹¹`. A sub- or superscript Unicode has no characters for is written plainly (`$\Delta_T$` becomes `Δ_T`). An equation with an unknown command or a matrix keeps its raw `$…$`. Set `"latex-images": { "inlineUnicode": false }` to turn the fallback off.
+
 ## Custom Input Modes
 
 Input modes change what happens when the user types and presses Enter. Each mode binds a trigger character (typed at the start of an empty line) to a custom `onSubmit` handler. The built-in mode (`>` for agent) is registered this way — it's not special.
