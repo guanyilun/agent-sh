@@ -1082,7 +1082,7 @@ export class AgentLoop implements AgentBackend {
       if (signal.aborted) onRunAbort();
       else signal.addEventListener("abort", onRunAbort, { once: true });
       let onChunk: ((chunk: string) => void) | undefined;
-      let toolCtx: ToolExecutionContext = { signal: callAbort.signal };
+      let toolCtx: ToolExecutionContext = { signal: callAbort.signal, toolCallId: id };
       if (telemetry) {
         const label = tool.displayName ?? name;
         this.bus.emit("agent:tool-started", {
@@ -1099,7 +1099,7 @@ export class AgentLoop implements AgentBackend {
         // Use ctx.onChunk so advisors can wrap the streaming callback.
         onChunk = tool.showOutput !== false ? ctx.onChunk : undefined;
         if (this.compositor) {
-          toolCtx = { signal: callAbort.signal, ui: createToolUI(this.bus, this.compositor.surface("agent")) };
+          toolCtx = { signal: callAbort.signal, toolCallId: id, ui: createToolUI(this.bus, this.compositor.surface("agent")) };
         }
       }
       type Result = Awaited<ReturnType<typeof tool.execute>>;

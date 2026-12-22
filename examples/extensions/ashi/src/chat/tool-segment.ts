@@ -1,5 +1,6 @@
 import type { ContainerView, RenderNode, RenderNodes, TextView } from "../renderer.js";
 import { segmentsToString, type Segment } from "../schema.js";
+import { formatTaskRows, type TaskSnapshot } from "../task-rows.js";
 
 interface SegmentCall {
   kind: string;
@@ -8,6 +9,7 @@ interface SegmentCall {
   done: boolean;
   failed: boolean;
   summary?: string;
+  tasks?: TaskSnapshot[];
 }
 
 const SHORT_TOOL_NAMES: Record<string, string> = {
@@ -74,6 +76,14 @@ export class ToolSegment {
     this.repaint();
   }
 
+  /** Subagent rows for a call, shown under it while it is the latest. */
+  setTasks(id: string, tasks: TaskSnapshot[]): void {
+    const call = this.byId.get(id);
+    if (!call) return;
+    call.tasks = tasks;
+    this.repaint();
+  }
+
   setExpanded(expanded: boolean): void {
     if (this.expanded === expanded) return;
     this.expanded = expanded;
@@ -98,7 +108,11 @@ export class ToolSegment {
     ];
     if (ok > 0) header.push("  ", { text: `✓ ${ok}`, style: { color: "success" } });
     if (failed > 0) header.push("  ", { text: `✗ ${failed}`, style: { color: "error" } });
-    return [segmentsToString(header), this.latestRow(this.calls[n - 1]!, width)];
+    const latest = this.calls[n - 1]!;
+    const rows = !latest.done && latest.tasks?.length
+      ? formatTaskRows(latest.tasks, Math.max(1, width - 4), false).map((r) => `    ${r}`)
+      : [];
+    return [segmentsToString(header), this.latestRow(latest, width), ...rows];
   }
 
   private latestRow(call: SegmentCall, width: number): string {

@@ -55,6 +55,12 @@ const myModel: RenderModel<...> = {
 };
 ```
 
+### Live subagent rows
+
+A tool that runs agents of its own (the subagents extension's `spawn_agent` and `run_workflow`) can show one live row per agent by emitting `agent:task-update` with a full `TaskSnapshot` (from `agent-sh/agent`) on each change. Put `toolCallId` (from the tool's execute context) in the snapshot. While that call runs, its rows replace the progress log in its block (Ctrl+O shows both). Once the call returns, or if the snapshot is marked `background`, live rows move to the dock above the input. No renderer code is needed.
+
+`/tasks` uses three optional handlers from the extension that produces the tasks. `agent:task-transcript` (id → `TaskMessage[]`) is for Enter. `agent:task-cancel` (id → boolean) and `agent:task-steer` (id, text → boolean) are for `x` and `s`, which ashi offers only when they are defined.
+
 ## Renderers
 
 The whole TUI is swappable. ashi (the substrate) depends only on the `Renderer`

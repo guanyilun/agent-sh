@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../../src/core/event-bus.js";
 import { HandlerRegistry } from "../../src/utils/handler-registry.js";
-import type { ToolDefinition, ToolResult, ToolSchemaView } from "../../src/agent/types.js";
+import type { ToolDefinition, ToolExecutionContext, ToolResult, ToolSchemaView } from "../../src/agent/types.js";
 import activate from "../../examples/extensions/subagents/index.js";
 
 export type Message = { role: string; content: string };
@@ -100,8 +100,8 @@ export function setup(opts: HarnessOpts) {
   activate(ctx as never);
 
   const tool = (name: string) => tools.find(t => t.name === name)!;
-  const exec = (name: string, args: Record<string, unknown>, onChunk?: (c: string) => void): Promise<ToolResult> =>
-    tool(name).execute(args, onChunk, {});
+  const exec = (name: string, args: Record<string, unknown>, onChunk?: (c: string) => void, execCtx: ToolExecutionContext = {}): Promise<ToolResult> =>
+    tool(name).execute(args, onChunk, execCtx);
   return {
     bus,
     calls,
@@ -109,7 +109,7 @@ export function setup(opts: HarnessOpts) {
     h,
     root,
     project,
-    run: (args: Record<string, unknown>, onChunk?: (c: string) => void) => exec("spawn_agent", args, onChunk),
+    run: (args: Record<string, unknown>, onChunk?: (c: string) => void, execCtx?: ToolExecutionContext) => exec("spawn_agent", args, onChunk, execCtx),
     exec,
     command: (name: string, args: string) => commands.get(name)!(args),
     context: (name: string) => producers.get(name)!(),

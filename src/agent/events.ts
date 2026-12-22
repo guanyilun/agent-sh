@@ -11,6 +11,33 @@ export interface AgentIdentity {
   contextWindow?: number;
 }
 
+/** Live state of one delegated unit of work (a subagent, a workflow step); each update is a full snapshot. */
+export interface TaskSnapshot {
+  /** Unique for the process; later snapshots with the same id replace earlier ones. */
+  id: string;
+  /** The tool call that started it, when it runs inside one. */
+  toolCallId?: string;
+  /** Started in the background: its tool call has already returned. */
+  background?: boolean;
+  label: string;
+  model?: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled" | "stopped";
+  /** What it is doing now, e.g. its latest tool call; on failure or stop, why. */
+  activity?: string;
+  tokens: number;
+  startedAt: number;
+  endedAt?: number;
+}
+
+/** One message of a task's conversation, from `ctx.call("agent:task-transcript", id)` when its producer keeps one. */
+export interface TaskMessage {
+  role: "user" | "assistant" | "tool";
+  content: string;
+  toolCalls?: { id?: string; name: string; arguments: string }[];
+  toolName?: string;
+  isError?: boolean;
+}
+
 declare module "../core/event-bus.js" {
   interface BusEvents {
     /** Sync pipe: extensions append core tool names; unioned with settings.coreTools. */
@@ -61,6 +88,8 @@ declare module "../core/event-bus.js" {
     "agent:pending-work-changed": Record<string, never>;
     /** Background job counts changed (started, finished, read or cleared). */
     "agent:jobs-changed": { running: number; unread: number };
+    /** A subagent or workflow step changed state; frontends render these as live rows. */
+    "agent:task-update": TaskSnapshot;
     /** Move running tool calls to the background; omit the id for every running call. */
     "agent:tool-detach": { toolCallId?: string };
     "agent:cancelled": Record<string, never>;

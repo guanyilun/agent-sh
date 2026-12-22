@@ -90,6 +90,8 @@ export interface TaskControl {
   onHistory?(messages: unknown[]): void;
   /** agent() turns: what the workflow has queued for the running agent since it last asked. */
   steer?(): string[];
+  /** Queue a steer from outside the program (the user, from a frontend); delivered through steer() and logged. */
+  inject?(text: string): void;
 }
 
 export interface TaskResult {
@@ -279,6 +281,7 @@ export async function runWorkflow(
             progress(`${label} started`);
           },
           progress: (line) => progress(`${label} ${line}`),
+          inject: (text) => liveAgent.steer(text),
           onUsage: (t, cached = 0, detail) => {
             tokens += t; record.record.tokens += t; if (cached) record.record.cached = (record.record.cached ?? 0) + cached;
             // One line per model response: tokens, cache hits, finish_reason and timing (diagnoses stalls and empty replies).

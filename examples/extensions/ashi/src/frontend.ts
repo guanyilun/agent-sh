@@ -32,6 +32,8 @@ import type { MultiSessionStore } from "./multi-session-store.js";
 import { stripContextWrappers, type SessionEntry } from "agent-sh/session-store";
 import { formatSessionRow } from "./session-commands.js";
 import { formatJobOutput, formatJobRow } from "./jobs-picker.js";
+import { formatTaskRow, isLive, type TaskSnapshot } from "./task-rows.js";
+import { formatTaskTranscript, type TaskMessage } from "./task-transcript.js";
 import type { BackgroundJobs } from "agent-sh/agent/background-jobs";
 import { resumeSession } from "./session-commands.js";
 import { applyBranchMessages } from "./commands.js";
@@ -709,6 +711,7 @@ export function mountAshi(
   const rebuildChat = async (): Promise<void> => {
     activeAssistant = null;
     activeThinking = null;
+    releaseCallTasks();
     activeTools.clear();
     openGroup = null;
     segment = null;
@@ -892,7 +895,84 @@ export function mountAshi(
     pair.call.setStatus({ exitCode: e.exitCode, elapsedMs: Date.now() - pair.startedAt, summary });
     pair.result.finalize({ exitCode: e.exitCode, summary });
     activeTools.delete(id);
+    releaseCallTasks(id);
     app.requestRender();
+  });
+
+  // Live subagent rows (agent:task-update): under the tool call that started them while it runs,
+  // in the dock above the input once it has returned (background runs, detached calls).
+  const callTasks = new Map<string, Map<string, TaskSnapshot>>();
+  const dockTasks = new Map<string, TaskSnapshot>();
+  let taskTimer: ReturnType<typeof setInterval> | null = null;
+
+  const pushCallTasks = (toolCallId: string): void => {
+    const tasks = [...(callTasks.get(toolCallId)?.values() ?? [])];
+    const owner = activeTools.get(toolCallId);
+    if (owner?.kind === "pair") owner.pair.result.setTasks?.(tasks);
+    segmentOf.get(toolCallId)?.setTasks(toolCallId, tasks);
+  };
+  /** A call that returned with subagents still going hands them to the dock. */
+  function releaseCallTasks(toolCallId?: string): void {
+    for (const id of toolCallId === undefined ? [...callTasks.keys()] : [toolCallId]) {
+      for (const t of callTasks.get(id)?.values() ?? []) if (isLive(t)) dockTasks.set(t.id, t);
+      callTasks.delete(id);
+    }
+    bus.emit("ashi:dock:invalidate", {});
+    syncTaskTimer();
+  }
+  // Ticks once a second while any row is live, so their elapsed times move.
+  function syncTaskTimer(): void {
+    const live = dockTasks.size > 0 || [...callTasks.values()].some((m) => [...m.values()].some(isLive));
+    if (live && !taskTimer) {
+      taskTimer = setInterval(() => {
+        for (const id of callTasks.keys()) pushCallTasks(id);
+        if (dockTasks.size > 0) bus.emit("ashi:dock:invalidate", {});
+        app.requestRender();
+      }, 1000);
+      taskTimer.unref?.();
+    } else if (!live && taskTimer) {
+      clearInterval(taskTimer);
+      taskTimer = null;
+    }
+  }
+
+  // Every task seen this process, for /tasks; the oldest go first.
+  const recentTasks = new Map<string, TaskSnapshot>();
+  const RECENT_TASKS = 100;
+
+  bus.on("agent:task-update", (t) => {
+    recentTasks.set(t.id, t);
+    for (const old of recentTasks.keys()) {
+      if (recentTasks.size <= RECENT_TASKS) break;
+      recentTasks.delete(old);
+    }
+    const id = t.toolCallId;
+    if (id && !t.background && activeTools.get(id)?.kind === "pair") {
+      let tasks = callTasks.get(id);
+      if (!tasks) callTasks.set(id, (tasks = new Map()));
+      tasks.set(t.id, t);
+      pushCallTasks(id);
+    } else {
+      if (isLive(t)) dockTasks.set(t.id, t);
+      else dockTasks.delete(t.id);
+      bus.emit("ashi:dock:invalidate", {});
+    }
+    syncTaskTimer();
+    app.requestRender();
+  });
+
+  const DOCK_TASK_ROWS = 4;
+  bus.onPipe("ashi:dock:above-input", (p) => {
+    if (dockTasks.size === 0) return p;
+    const view = p.nodes.text({ paddingX: 1 });
+    const tasks = [...dockTasks.values()];
+    view.setRenderFn((width) => {
+      const w = Math.max(1, width - 2);
+      const rows = tasks.slice(0, DOCK_TASK_ROWS).map((t) => formatTaskRow(t, w));
+      if (tasks.length > DOCK_TASK_ROWS) rows.push(theme.fg("muted", `+${tasks.length - DOCK_TASK_ROWS} more running · /jobs`));
+      return rows;
+    });
+    return { ...p, views: [...p.views, view.node] };
   });
 
   // shell:* path is only for user-issued `!` commands; agent bash renders via agent:tool-*.
@@ -1307,6 +1387,87 @@ export function mountAshi(
   };
   ctx.adviseCommand("jobs", (next, args) => (args.trim() ? next(args) : openJobsPicker()));
 
+  /** Shows a subagent's conversation so far, from its producer's agent:task-transcript. */
+  const showTaskTranscript = (task: TaskSnapshot): void => {
+    const messages = ctx.list().includes("agent:task-transcript")
+      ? (ctx.call("agent:task-transcript", task.id) as TaskMessage[] | undefined)
+      : undefined;
+    if (!messages) {
+      bus.emit("ui:info", { message: `No transcript kept for ${task.label} (${task.id}).` });
+      return;
+    }
+    const view = renderer.text({ paddingX: 1 });
+    const snapshot = [...messages];
+    view.setRenderFn((width) => formatTaskTranscript(task, snapshot, Math.max(1, width - 2)));
+    appendEntry(renderer.spacer(1), { t: "plain" });
+    appendEntry(view.node, { t: "plain" });
+    app.requestRender();
+  };
+
+  let activeTasksPicker: SelectView | null = null;
+  let tasksClose: (() => void) | null = null;
+  const canControlTasks = (): boolean => ctx.list().includes("agent:task-cancel");
+
+  const openTasksPicker = (): void => {
+    if (pickerOpen) return;
+    const tasks = [...recentTasks.values()].reverse();
+    if (tasks.length === 0) {
+      bus.emit("ui:info", { message: "No subagents have run yet." });
+      return;
+    }
+    const hint = new InfoLine(renderer, `↑↓ move · enter: show transcript${canControlTasks() ? " · s: steer · x: cancel" : ""} · esc: close`);
+    const items: SelectItem[] = tasks.map((t) => ({ value: t.id, label: formatTaskRow(t, 100) }));
+    const picker = app.createSelectList(items, { visibleRows: 12 });
+    const close = (): void => {
+      app.footerSlot.removeChild(picker.node);
+      app.footerSlot.removeChild(hint.node);
+      activeTasksPicker = null;
+      tasksClose = null;
+      pickerOpen = false;
+      app.focusInput();
+      app.requestRender();
+    };
+    picker.onSelect((item) => {
+      close();
+      // The latest snapshot: the agent may have moved on while the picker was open.
+      const task = recentTasks.get(item.value);
+      if (task) showTaskTranscript(task);
+    });
+    picker.onCancel(close);
+    app.footerSlot.addChild(hint.node);
+    app.footerSlot.addChild(picker.node);
+    app.setFocus(picker.node);
+    activeTasksPicker = picker;
+    tasksClose = close;
+    pickerOpen = true;
+    app.requestRender();
+  };
+
+  /** `x` in /tasks: stop the selected agent alone; the rest of its run goes on. */
+  const cancelSelectedTask = (): void => {
+    const task = recentTasks.get(activeTasksPicker?.getSelectedItem()?.value ?? "");
+    tasksClose?.();
+    if (!task) return;
+    const ok = ctx.call("agent:task-cancel", task.id) as boolean;
+    bus.emit("ui:info", { message: ok ? `Cancelling ${task.label}.` : `${task.label} isn't running.` });
+  };
+
+  /** `s` in /tasks: a message for the selected agent, delivered after its current tool call. */
+  const steerSelectedTask = async (): Promise<void> => {
+    const task = recentTasks.get(activeTasksPicker?.getSelectedItem()?.value ?? "");
+    tasksClose?.();
+    if (!task) return;
+    if (!isLive(recentTasks.get(task.id) ?? task)) {
+      bus.emit("ui:info", { message: `${task.label} isn't running.` });
+      return;
+    }
+    const text = await inputPrompt.prompt({ title: `steer ${task.label} · enter: send · esc: cancel` });
+    if (!text?.trim()) return;
+    const ok = ctx.call("agent:task-steer", task.id, text) as boolean;
+    bus.emit("ui:info", { message: ok ? `Sent to ${task.label}; it sees it after its current step.` : `${task.label} isn't running any more.` });
+  };
+  ctx.registerCommand("tasks", "Pick a subagent to show its transcript", () => openTasksPicker());
+
   const toggleThinking = (): void => {
     hideThinking = !hideThinking;
     // Reasoning isn't persisted; toggle live controllers instead of rebuilding.
@@ -1371,6 +1532,12 @@ export function mountAshi(
         bus.emit("shell:pty-write", { data: "\x03" });
         return { consume: true };
       }
+    }
+    if (activeTasksPicker && canControlTasks() && (key.matches("x") || key.matches("s"))) {
+      if (key.matches("x")) cancelSelectedTask();
+      else void steerSelectedTask();
+      app.requestRender();
+      return { consume: true };
     }
     if (activeJobsPicker && key.matches("x")) {
       const id = Number(activeJobsPicker.getSelectedItem()?.value);

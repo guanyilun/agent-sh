@@ -28,6 +28,7 @@ import { isPython, pythonModule } from "./python.js";
 import { writeRootsVerdict } from "./write-roots.js";
 import { clipMiddle, FinishedSubagents } from "./finished.js";
 import { clipDetail, shortenPaths } from "./describe.js";
+import { TaskStore, type TaskOwner } from "./tasks.js";
 
 export type { Workflow, WorkflowApi, RunSpec, JsonSchema } from "./workflow-types.js";
 export type { AgentRegistration } from "./agents.js";
@@ -48,8 +49,9 @@ const BACKGROUND_PARAM = {
 const PARENT_CONTEXT_CHARS = 12_000;
 /** Above this, fan-out answers are clipped to a share each; `resume` re-reads one in full. */
 const FANOUT_RESULT_CHARS = 24_000;
+const CANCELLED_BY_USER = "cancelled by the user";
 
-interface TaskSpec { agent?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number }
+interface TaskSpec { agent?: string; label?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number }
 
 const RUN_CONFIG_KEYS = ["agents", "concurrency", "maxIterations", "maxRuns", "budgetTokens", "budgetUncached", "python", "retry", "steerDir", "control", "roles"];
 const RETRY_KEYS = ["windowMin", "firstCall"];
@@ -100,7 +102,11 @@ interface RunExtras {
   onHistory?: (messages: unknown[]) => void;
   onMeta?: (meta: SubagentRunMeta) => void;
   steer?: () => string[];
+  /** Where a steer from the user goes; without it the run keeps its own queue. */
+  inject?: (text: string) => void;
   onDegraded?: (reason: "iterations" | "budget") => void;
+  /** Where its live row shows (agent:task-update). */
+  owner?: TaskOwner;
 }
 
 export default function activate(ctx: ExtensionContext & AgentContext): void {
@@ -170,6 +176,11 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
   // Background runs share core's job table: status in context, results via the jobs tool,
   // and a short note that wakes the agent only when it's idle with unread results.
   const jobs = ensureBackgroundJobs(ctx, ctx.agent);
+  // Live rows and recent transcripts for frontends (agent:task-update, agent:task-transcript).
+  const taskStore = new TaskStore(bus);
+  ctx.define("agent:task-transcript", (id: string) => taskStore.transcript(id));
+  ctx.define("agent:task-cancel", (id: string) => taskStore.cancel(id));
+  ctx.define("agent:task-steer", (id: string, text: string) => taskStore.steer(id, text));
   jobs.setWake(settings.backgroundWake !== false);
 
   // Other extensions add agents and workflows by advising these handlers (see README).
@@ -292,7 +303,8 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         seen.set(key, i);
       }
 
-      const work = (signal?: AbortSignal, progress?: (line: string) => void) => runSpecs(specs, agents, signal, progress);
+      const owner: TaskOwner = { toolCallId: execCtx?.toolCallId, background: !!args.background };
+      const work = (signal?: AbortSignal, progress?: (line: string) => void) => runSpecs(specs, agents, signal, progress, owner);
       if (args.background) {
         const label = specs.length > 1 ? `${specs.length} parallel: ${specs.map(specName).join(", ")}` : specName(specs[0]!);
         return startBackground(label, work);
@@ -343,6 +355,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       const budgetTokens = Number(args.budgetTokens ?? settings.workflowTokenBudget) || undefined;
       const work = (signal: AbortSignal, progress: (line: string) => void) =>
         executeWorkflow(wf, wfArgs, { resumeId, budgetTokens, signal, progress,
+          owner: { toolCallId: execCtx?.toolCallId, background: !!args.background },
           resumeHint: (id) => `${WORKFLOW_TOOL} { resume: "${id}" }` });
       if (args.background) return startBackground(`workflow ${wf.name}`, work);
       return toolResult(await work(execCtx?.signal ?? new AbortController().signal, (line) => onChunk?.(`${line}\n`)));
@@ -485,12 +498,13 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     dryRun?: boolean;
     resumeHint: (runId: string) => string;
     quietMs?: number;
+    owner?: TaskOwner;
   }): Promise<JobOutcome> {
     const run = (opts.dryRun ? dryRuns : runs).create(wf.name, wf.file, wfArgs, opts.resumeId);
     const footer = `(workflow run ${run.id}; log: ${run.dir})`;
     try {
       const result = await runWorkflow(wf, wfArgs, {
-        runTask: opts.dryRun ? dryRunTask : runTask,
+        runTask: opts.dryRun ? dryRunTask : (spec, ctl) => runTask(spec, ctl, opts.owner),
         complete: (messages) => ctx.call("llm:invoke", messages, { maxTokens: 4096 }) as Promise<string>,
         maxRuns: settings.maxRunsPerWorkflow,
       }, opts.signal, opts.progress, {
@@ -520,6 +534,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     agents: Map<string, AgentDef>,
     signal?: AbortSignal,
     progress?: (line: string) => void,
+    owner?: TaskOwner,
   ): Promise<JobOutcome> {
     type Outcome = { ok: boolean; text: string; name: string; id?: string; stopped?: string };
     const results = await Promise.all(specs.map(async (given, i): Promise<Outcome> => {
@@ -534,7 +549,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       let meta: SubagentRunMeta = {};
       try {
         const text = await runOne(spec, spec.agent ? findAgent(agents, spec.agent) : undefined, signal, line,
-          { history: prior?.history, onMeta: (m) => { meta = m; } });
+          { history: prior?.history, onMeta: (m) => { meta = m; }, owner });
         if (meta.messages) finished.add({ id, spec, history: meta.messages, text });
         const stopped = meta.degraded === "iterations" ? "stopped: step limit" : meta.degraded === "budget" ? "stopped: token budget" : undefined;
         return { ok: true, text, name, id: meta.messages ? id : undefined, stopped };
@@ -578,10 +593,10 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       : { text: JSON.stringify(value), value };
   }
 
-  async function runTask(spec: RunSpec, ctl: TaskControl): Promise<TaskResult> {
+  async function runTask(spec: RunSpec, ctl: TaskControl, owner?: TaskOwner): Promise<TaskResult> {
     const def = spec.agent ? findAgent(loadAgents(), spec.agent) : undefined;
     if (spec.agent && !def) throw new Error(`unknown agent: ${spec.agent}`);
-    if (!spec.schema) return { text: await runOne(spec, def, ctl.signal, ctl.progress, ctl) };
+    if (!spec.schema) return { text: await runOne(spec, def, ctl.signal, ctl.progress, { ...ctl, owner }) };
 
     // The schema becomes submit_result's parameters, so the agent fixes its own output.
     const schema = normalizeSchema(spec.schema);
@@ -608,6 +623,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     let degraded: "iterations" | "budget" | undefined;
     const text = await runOne(spec, def, ctl.signal, ctl.progress, {
       ...ctl,
+      owner,
       extraTools: [submit],
       systemNote: `When you are done, call ${SUBMIT_TOOL} with your result.`,
       shouldStop: () => submitted !== undefined,
@@ -634,6 +650,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
   ): Promise<string> {
     const spec = splitProviderModel(applyRoleFresh(given, roles, settingsRoles), isProvider);
     const llmClient = clientFor(spec, def);
+    const modelName = spec.model ?? def?.model ?? llmClient.model;
 
     const cwd = ctx.call("cwd") as string;
     const wanted = def ? def.tools : spec.tools;
@@ -660,6 +677,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         execute: async (args, onChunk, execCtx) => {
           const detail = describeCall(tool, args, cwd);
           progress?.(detail ? `${tool.name}: ${detail}` : tool.name);
+          task.activity(detail ? `${tool.name}: ${detail}` : tool.name);
           const refusal = writeCheck?.(tool.name, args as Record<string, unknown>);
           if (refusal) return refusal;
           // env: the agent's environment, run before each of its shell commands (on its own line, so a prelude that
@@ -684,6 +702,15 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     ].filter(Boolean).join("\n\n");
 
     const meta: SubagentRunMeta = {};
+    // The user can stop this agent alone, or steer it, from a frontend (agent:task-cancel, agent:task-steer).
+    const own = new AbortController();
+    const runSignal = signal ? AbortSignal.any([signal, own.signal]) : own.signal;
+    const userSteers: string[] = [];
+    // Opened here, right before the try that settles it, so a row never stays queued.
+    const task = taskStore.open(extra.owner, given.label ?? given.agent ?? "ad-hoc", modelName, {
+      cancel: () => own.abort(),
+      steer: (text) => { if (extra.inject) extra.inject(text); else userSteers.push(text); },
+    });
     const slot = slotFor(spec, def);
     await slot.acquire();
     let heldGlobal: Release | undefined;
@@ -691,9 +718,10 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     try {
       // the run's own slot first, then a global one, so a run's queued calls do not hold global slots
       const globalKey = globalSlots.keyFor(spec.provider, spec.model ?? def?.model);
-      if (globalKey) heldGlobal = await globalSlots.acquire(globalKey, signal);
-      if (signal?.aborted) throw new Error("cancelled");
+      if (globalKey) heldGlobal = await globalSlots.acquire(globalKey, runSignal);
+      if (runSignal.aborted) throw new Error("cancelled");
       extra.onStart?.();
+      task.running();
       text = await runSubagent({
         llmClient,
         cwd,
@@ -701,7 +729,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         systemPrompt,
         task: spec.task,
         model: spec.model ?? def?.model,
-        signal,
+        signal: runSignal,
         maxIterations: spec.maxSteps ?? def?.maxIterations ?? settings.maxIterations,
         // live: a file the workflow rewrites; read before every model call, shown as dynamic context (outside the
         // cached prefix).  Empty or missing adds nothing.
@@ -710,9 +738,12 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         contextWindow: contextWindow(spec.model ?? def?.model ?? llmClient.model, spec.provider),
         outMeta: meta,
         // Each response is logged with the model and provider that produced it (a turn may override either).
-        onUsage: extra.onUsage ? (u) => extra.onUsage!(u.total_tokens || u.prompt_tokens + u.completion_tokens, u.cached_tokens,
-          { ...u, model: spec.model ?? def?.model ?? llmClient.model, provider: spec.provider ?? "default" }) : undefined,
-        onMessage: extra.onMessage as SubagentOptions["onMessage"],
+        onUsage: (u) => {
+          const total = u.total_tokens || u.prompt_tokens + u.completion_tokens;
+          task.tokens(total);
+          extra.onUsage?.(total, u.cached_tokens, { ...u, model: modelName, provider: spec.provider ?? "default" });
+        },
+        onMessage: (m) => { task.message(m); extra.onMessage?.(m as unknown as Record<string, unknown>); },
         shouldStop: extra.shouldStop,
         history: extra.history as SubagentOptions["history"],
         requestHeaders: requestHeadersFor(spec, def, systemPrompt, extra.history),
@@ -722,19 +753,24 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         retryFirstCall,
         firstByteTimeoutMs: FIRST_BYTE_MS,
         contextTokens: spec.contextTokens,
-        steer: extra.steer,
+        steer: () => [...userSteers.splice(0), ...(extra.steer?.() ?? [])],
       });
       if (meta.messages) extra.onHistory?.(meta.messages);
       extra.onMeta?.(meta);
       if (meta.degraded === "iterations" || meta.degraded === "budget") extra.onDegraded?.(meta.degraded);
+    } catch (err) {
+      task.finish(runSignal.aborted ? "cancelled" : "failed", runSignal.aborted ? undefined : err instanceof Error ? err.message : String(err));
+      throw own.signal.aborted && !signal?.aborted ? new Error(CANCELLED_BY_USER) : err;
     } finally {
       heldGlobal?.();
       slot.release();
     }
-    progress?.(signal?.aborted ? "cancelled"
-      : meta.degraded === "iterations" ? "stopped: step limit reached"
-      : meta.degraded === "budget" ? "stopped: token budget reached"
-      : "done");
+    const why = meta.degraded === "iterations" ? "step limit reached" : meta.degraded === "budget" ? "token budget reached" : undefined;
+    const status = runSignal.aborted ? "cancelled" : why ? "stopped" : "done";
+    task.finish(status, why);
+    progress?.(why && status === "stopped" ? `stopped: ${why}` : status);
+    // Stopped by the user alone: an error, so neither a fan-out nor a workflow takes its partial text for an answer.
+    if (own.signal.aborted && !signal?.aborted) throw new Error(CANCELLED_BY_USER);
     return text;
   }
 

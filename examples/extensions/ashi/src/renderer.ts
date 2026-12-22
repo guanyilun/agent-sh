@@ -1,3 +1,4 @@
+import type { TaskSnapshot } from "./task-rows.js";
 import { segmentsToString, type MountArgs, type MountEnv, type RenderModel, type Segment } from "./schema.js";
 
 declare const nodeBrand: unique symbol;
@@ -143,6 +144,8 @@ export interface ToolResultView {
   setDiffRenderer(fn: (width: number) => string[]): void;
   finalize(opts: { exitCode: number | null; summary?: string }): void;
   setExpanded(expanded: boolean): void;
+  /** Live subagent rows for this call (agent:task-update); also called each second to age their timers. */
+  setTasks?(tasks: TaskSnapshot[]): void;
 }
 
 export interface ToolGroupChild {
