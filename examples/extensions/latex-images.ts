@@ -8,6 +8,9 @@
  * so the extension just defines delimiters and a transform function —
  * no manual buffering, no process.stdout hacks.
  *
+ * Inline `$…$` math shows as images in ashi on kitty-protocol terminals (kitty,
+ * Ghostty); elsewhere simple inline math is written as Unicode text (3×10⁻¹¹).
+ *
  * Requirements:
  *   - latex and dvipng (typically from TeX Live: `brew install --cask mactex`)
  *   - iTerm2, WezTerm, Kitty, or Ghostty terminal
@@ -23,7 +26,8 @@ import type { ExtensionContext } from "agent-sh/types";
 
 // Settings loaded in activate() via ctx.getExtensionSettings
 // inlineScale: inline math font vs ~1 em of text (1.0 ≈ text, <1 smaller).
-let config = { dpi: 300, fgColor: "d4d4d4", inlineScale: 1.0 };
+// inlineUnicode: where inline images can't show, write simple inline math as Unicode text.
+let config = { dpi: 300, fgColor: "d4d4d4", inlineScale: 1.0, inlineUnicode: true };
 
 let magickBin: string | null = null;
 
@@ -208,14 +212,25 @@ export function matchInline(text: string, open: number): { eq: string; end: numb
   return null;
 }
 
-// Replace inline `$…$` with `\x01LI:<id>\x01` sentinels; leaves escapes and inline
-// code spans untouched, and falls back to literal text when register() returns null.
-export function replaceInline(text: string, register: (eq: string) => number | null): string {
+// Replace inline `$…$` with `\x01LI:<id>\x01` sentinels; leaves escapes, inline code
+// spans and `$$…$$` untouched.  When register() returns null the span becomes
+// fallback(eq), or stays literal text when there is none.
+export function replaceInline(
+  text: string,
+  register: (eq: string) => number | null,
+  fallback?: (eq: string) => string | null,
+): string {
   let out = "";
   let i = 0;
   while (i < text.length) {
     const c = text[i]!;
     if (c === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
+    if (c === "$" && text[i + 1] === "$") {
+      // Display math left as text (not rendered): its $ are not inline delimiters.
+      const close = text.indexOf("$$", i + 2);
+      const end = close === -1 ? i + 2 : close + 2;
+      out += text.slice(i, end); i = end; continue;
+    }
     if (c === "`") {
       // Code span: a run of N backticks closes on the next run of exactly N.
       // An unmatched opening run is a literal backtick — keep scanning after it.
@@ -238,7 +253,7 @@ export function replaceInline(text: string, register: (eq: string) => number | n
       const m = matchInline(text, i);
       if (m) {
         const id = register(m.eq);
-        out += id === null ? text.slice(i, m.end) : `\x01LI:${id}\x01`;
+        out += id !== null ? `\x01LI:${id}\x01` : fallback?.(m.eq) ?? text.slice(i, m.end);
         i = m.end;
         continue;
       }
@@ -248,12 +263,179 @@ export function replaceInline(text: string, register: (eq: string) => number | n
   return out;
 }
 
+// ── Unicode fallback for inline math ─────────────────────────────
+
+// Where inline images can't show (iTerm2, Terminal.app, no image support), simple
+// inline math reads better as Unicode text: `3\times10^{-11}` → `3×10⁻¹¹`. Anything
+// without a faithful rendering (an unknown command, a script with no Unicode form)
+// keeps its raw `$…$`.
+
+const GREEK: Record<string, string> = {
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ϵ", varepsilon: "ε", zeta: "ζ", eta: "η",
+  theta: "θ", vartheta: "ϑ", iota: "ι", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π",
+  varpi: "ϖ", rho: "ρ", varrho: "ϱ", sigma: "σ", varsigma: "ς", tau: "τ", upsilon: "υ", phi: "ϕ",
+  varphi: "φ", chi: "χ", psi: "ψ", omega: "ω",
+  Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ", Upsilon: "Υ",
+  Phi: "Φ", Psi: "Ψ", Omega: "Ω",
+};
+
+const SYMBOLS: Record<string, string> = {
+  ...GREEK,
+  times: "×", cdot: "·", div: "÷", pm: "±", mp: "∓", ast: "∗", star: "⋆", circ: "∘", bullet: "•",
+  leq: "≤", le: "≤", geq: "≥", ge: "≥", neq: "≠", ne: "≠", ll: "≪", gg: "≫", approx: "≈", sim: "∼",
+  simeq: "≃", cong: "≅", equiv: "≡", propto: "∝", infty: "∞", partial: "∂", nabla: "∇", ell: "ℓ",
+  hbar: "ℏ", to: "→", rightarrow: "→", leftarrow: "←", leftrightarrow: "↔", Rightarrow: "⇒",
+  Leftarrow: "⇐", Leftrightarrow: "⇔", mapsto: "↦", in: "∈", notin: "∉", ni: "∋", subset: "⊂",
+  subseteq: "⊆", supset: "⊃", supseteq: "⊇", cup: "∪", cap: "∩", emptyset: "∅", forall: "∀",
+  exists: "∃", neg: "¬", land: "∧", lor: "∨", oplus: "⊕", otimes: "⊗", sum: "∑", prod: "∏",
+  int: "∫", oint: "∮", sqrt: "√", angle: "∠", perp: "⊥", parallel: "∥", dagger: "†", degree: "°",
+  prime: "′", ldots: "…", cdots: "⋯", dots: "…", langle: "⟨", rangle: "⟩", lfloor: "⌊",
+  rfloor: "⌋", lceil: "⌈", rceil: "⌉", vert: "|", mid: "|", Vert: "‖",
+  ",": " ", ";": " ", ":": " ", " ": " ", quad: " ", qquad: "  ", "!": "",
+  "{": "{", "}": "}", "%": "%", "$": "$", "&": "&", "#": "#", "_": "_", "|": "‖",
+};
+
+// Named functions print upright as words.
+const FUNCTIONS = new Set(["sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "arcsin",
+  "arccos", "arctan", "log", "ln", "lg", "exp", "det", "dim", "ker", "deg", "gcd", "max", "min", "sup",
+  "inf", "lim", "arg", "Pr", "mod"]);
+
+// Sizing and spacing that carry no text of their own.
+const IGNORED = new Set(["left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr",
+  "displaystyle", "textstyle", "limits", "nolimits"]);
+
+// Commands whose single argument is shown as-is (fonts, text).
+const TEXT_ARG = new Set(["text", "textrm", "textit", "textbf", "mathrm", "mathit", "mathbf", "mathsf",
+  "mathtt", "boldsymbol", "operatorname", "rm", "mbox"]);
+
+const BLACKBOARD: Record<string, string> = { N: "ℕ", Z: "ℤ", Q: "ℚ", R: "ℝ", C: "ℂ", P: "ℙ", H: "ℍ", E: "𝔼" };
+
+const ACCENTS: Record<string, string> = { hat: "\u0302", bar: "\u0304", overline: "\u0305", vec: "\u20d7",
+  dot: "\u0307", ddot: "\u0308", tilde: "\u0303", widehat: "\u0302", widetilde: "\u0303" };
+
+const SUP: Record<string, string> = {
+  "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+  "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", "/": "ᐟ", " ": "",
+  a: "ᵃ", b: "ᵇ", c: "ᶜ", d: "ᵈ", e: "ᵉ", f: "ᶠ", g: "ᵍ", h: "ʰ", i: "ⁱ", j: "ʲ", k: "ᵏ", l: "ˡ", m: "ᵐ",
+  n: "ⁿ", o: "ᵒ", p: "ᵖ", r: "ʳ", s: "ˢ", t: "ᵗ", u: "ᵘ", v: "ᵛ", w: "ʷ", x: "ˣ", y: "ʸ", z: "ᶻ",
+  A: "ᴬ", B: "ᴮ", D: "ᴰ", E: "ᴱ", G: "ᴳ", H: "ᴴ", I: "ᴵ", J: "ᴶ", K: "ᴷ", L: "ᴸ", M: "ᴹ", N: "ᴺ",
+  O: "ᴼ", P: "ᴾ", R: "ᴿ", T: "ᵀ", U: "ᵁ", V: "ⱽ", W: "ᵂ",
+  "α": "ᵅ", "β": "ᵝ", "γ": "ᵞ", "δ": "ᵟ", "θ": "ᶿ", "ϕ": "ᵠ", "φ": "ᵠ", "χ": "ᵡ",
+  "′": "′", "∗": "*", "†": "†", "∘": "°", "°": "°", "∞": "∞",
+};
+
+const SUB: Record<string, string> = {
+  "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+  "+": "₊", "-": "₋", "−": "₋", "=": "₌", "(": "₍", ")": "₎", " ": "",
+  a: "ₐ", e: "ₑ", h: "ₕ", i: "ᵢ", j: "ⱼ", k: "ₖ", l: "ₗ", m: "ₘ", n: "ₙ", o: "ₒ", p: "ₚ", r: "ᵣ",
+  s: "ₛ", t: "ₜ", u: "ᵤ", v: "ᵥ", x: "ₓ",
+  "β": "ᵦ", "γ": "ᵧ", "ρ": "ᵨ", "ϕ": "ᵩ", "φ": "ᵩ", "χ": "ᵪ",
+};
+
+class NoUnicode extends Error {}
+
+/** Unicode for an inline equation, or null when part of it has no faithful plain-text form. */
+export function latexToUnicode(eq: string): string | null {
+  let i = 0;
+  const fail = (): never => { throw new NoUnicode(); };
+
+  // A braced group, a command, or one character: the operand of ^, _, \frac and accents.
+  const operand = (): string => {
+    while (eq[i] === " ") i++;
+    if (i >= eq.length) fail();
+    if (eq[i] === "{") return group();
+    if (eq[i] === "\\") return command();
+    return char(eq[i++]!);
+  };
+  const group = (): string => {
+    i++; // {
+    const out = sequence("}");
+    if (eq[i] !== "}") fail();
+    i++;
+    return out;
+  };
+  const char = (c: string): string => (c === "-" ? "−" : c === "'" ? "′" : c);
+  const script = (map: Record<string, string>): string =>
+    [...operand()].map((c) => map[c] ?? fail()).join("");
+  const raw = (): string => {
+    // The argument of \text and friends: its letters as written.
+    while (eq[i] === " ") i++;
+    if (eq[i] !== "{") return operand();
+    const close = eq.indexOf("}", i);
+    if (close === -1) fail();
+    const text = eq.slice(i + 1, close);
+    i = close + 1;
+    return text;
+  };
+  const command = (): string => {
+    i++; // backslash
+    let name = eq[i] ?? "";
+    if (/[A-Za-z]/.test(name)) {
+      let j = i;
+      while (j < eq.length && /[A-Za-z]/.test(eq[j]!)) j++;
+      name = eq.slice(i, j);
+      i = j;
+    } else i++;
+    if (IGNORED.has(name)) return "";
+    if (FUNCTIONS.has(name)) return name;
+    if (TEXT_ARG.has(name)) return raw();
+    if (name === "mathbb" || name === "Bbb") return [...operand()].map((c) => BLACKBOARD[c] ?? fail()).join("");
+    if (name in ACCENTS) {
+      const arg = operand();
+      return [...arg].length === 1 ? arg + ACCENTS[name] : fail();
+    }
+    if (name === "frac" || name === "dfrac" || name === "tfrac") {
+      const wrap = (s: string) => (/^[\p{L}\p{N}.′]+$/u.test(s) ? s : `(${s})`);
+      const num = operand();
+      return `${wrap(num)}/${wrap(operand())}`;
+    }
+    if (name === "sqrt") {
+      const arg = operand();
+      return /^[\p{L}\p{N}.]+$/u.test(arg) ? `√${arg}` : `√(${arg})`;
+    }
+    return SYMBOLS[name] ?? fail();
+  };
+  const sequence = (until?: string): string => {
+    let out = "";
+    while (i < eq.length && eq[i] !== until) {
+      const c = eq[i]!;
+      if (c === "^") { i++; out += script(SUP); }
+      else if (c === "_") { i++; out += script(SUB); }
+      else if (c === "{") out += group();
+      else if (c === "}") fail();
+      else if (c === "\\") out += command();
+      else if (c === "&") fail();
+      else { out += char(c); i++; }
+    }
+    return out;
+  };
+
+  try {
+    const out = sequence().replace(/\s+/g, " ").trim();
+    return out ? out : null;
+  } catch (err) {
+    if (err instanceof NoUnicode) return null;
+    throw err;
+  }
+}
+
+/** An inline equation as markdown-safe Unicode text, or null to keep its raw `$…$`. */
+export function unicodeInline(eq: string): string | null {
+  const text = latexToUnicode(eq);
+  return text === null ? null : escapeMarkdown(text);
+}
+
+/** Backslash-escapes what markdown would read as markup, so the text shows as written (`|` too: tables). */
+export function escapeMarkdown(s: string): string {
+  return s.replace(/[\\`*_[\]<>|~]/g, (c) => `\\${c}`);
+}
+
 // ── Extension entry point ────────────────────────────────────────
 
 export default function activate(ctx: ExtensionContext) {
   const { bus } = ctx;
 
-  // Load settings: ~/.agent-sh/settings.json → "latex-images": { dpi, fgColor }
+  // Load settings: ~/.agent-sh/settings.json → "latex-images": { dpi, fgColor, inlineScale, inlineUnicode }
   config = ctx.getExtensionSettings("latex-images", config);
 
   // Check for latex + dvipng
@@ -312,16 +494,24 @@ export default function activate(ctx: ExtensionContext) {
     (bus.onPipe as unknown as (e: string, fn: (p: ContentPipe) => ContentPipe) => void)(
       "render:assistant-content",
       (payload) => {
-        // Can't show images reliably → leave $$…$$ as text.
-        if (!payload.images) return payload;
         const canInline = ctx.list().includes("ashi:inline-image:register");
+        const register = canInline ? registerInline : () => null;
+        const fallback = config.inlineUnicode ? unicodeInline : undefined;
+        // Can't show images reliably → leave $$…$$ as text; inline math may still read as Unicode.
+        if (!payload.images) {
+          if (!fallback) return payload;
+          return {
+            ...payload,
+            blocks: payload.blocks.map((b) => b.type === "text" ? { ...b, text: replaceInline(b.text, () => null, fallback) } : b),
+          };
+        }
         return {
           ...payload,
           blocks: payload.blocks.flatMap((b) => {
             if (b.type !== "text") return [b];
             return splitEquations(b.text).map((blk) =>
-              blk.type === "text" && canInline
-                ? { type: "text" as const, text: replaceInline(blk.text, registerInline) }
+              blk.type === "text" && (canInline || fallback)
+                ? { type: "text" as const, text: replaceInline(blk.text, register, fallback) }
                 : blk,
             );
           }),
