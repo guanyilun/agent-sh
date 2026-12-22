@@ -15,11 +15,14 @@ import {
   type RenderModel,
   type ViewState,
 } from "../../schema.js";
+import { formatTaskRows, formatTaskSummary, isLive, type TaskSnapshot } from "../../task-rows.js";
 
 interface SharedCell<S> {
   state: S;
   env: Env;
   diff: DiffSlot;
+  /** Subagents this call started; their rows replace the progress stream until expanded. */
+  tasks: TaskSnapshot[];
   callView?: SchemaCallComponent;
   resultView?: SchemaResultComponent;
 }
@@ -51,6 +54,7 @@ function handleFor<S>(
     state: { ...(userInitial as object), output: "", hasDiff: false } as ViewState<S>,
     env: { ...envInit, expanded: false, finalized: false },
     diff: { lastWidth: -1, cached: [] },
+    tasks: [],
   };
   const reducers = model.reducers ?? {};
   const handle: RenderHandle<ViewState<S>> = {
@@ -136,6 +140,10 @@ class SchemaResultComponent extends Container {
     this.handle.dispatch("status", { ...opts, elapsedMs: 0 });
     HANDLES.delete(this.handle.toolCallId);
   }
+  setTasks(tasks: TaskSnapshot[]): void {
+    this.handle.cell.tasks = tasks;
+    this.repaint();
+  }
   setExpanded(expanded: boolean): void {
     if (this.handle.cell.env.expanded === expanded) return;
     this.handle.cell.env = { ...this.handle.cell.env, expanded };
@@ -154,8 +162,11 @@ class SchemaResultComponent extends Container {
 
   repaint(): void {
     const env = this.handle.cell.env;
+    const tasks = this.handle.cell.tasks;
+    if (tasks.length > 0 && !env.expanded) { this.body.setText(this.taskLines(tasks, env)); return; }
     const display = this.handle.model.view(this.handle.cell.state as ViewState<unknown>, env);
-    if (!display.body) { this.body.setText(""); return; }
+    const head = tasks.length > 0 ? `${this.taskLines(tasks, env)}\n` : "";
+    if (!display.body) { this.body.setText(head.trimEnd()); return; }
     if (display.body.kind === "diff" && !env.expanded && env.mode !== "preview") {
       this.body.setText("");
       return;
@@ -170,15 +181,27 @@ class SchemaResultComponent extends Container {
     const bodyEnv: Env = { ...env, width: Math.max(1, env.width - indent.length) };
     const rendered = renderBody(display.body, bodyEnv, this.handle.cell.diff);
     if (!rendered.trim()) {
-      this.body.setText("");
+      this.body.setText(head.trimEnd());
       return;
     }
     const ok = display.status?.exitCode === null || display.status?.exitCode === 0;
     const arrow = ok ? theme.fg("muted", "└") : theme.fg("error", "└");
     const lines = rendered.split("\n");
-    lines[0] = ` ${arrow} ${lines[0]}`;
+    // Under the task rows the log is a continuation, not a second branch.
+    lines[0] = head ? `${indent}${lines[0]}` : ` ${arrow} ${lines[0]}`;
     for (let i = 1; i < lines.length; i++) lines[i] = `${indent}${lines[i]}`;
-    this.body.setText(lines.join("\n"));
+    this.body.setText(head + lines.join("\n"));
+  }
+
+  /** Live: a row per subagent.  Several finished and folded: one summary line (Ctrl+O shows the rows and the log). */
+  private taskLines(tasks: TaskSnapshot[], env: Env): string {
+    const indent = "   ";
+    const arrow = theme.fg("muted", "└");
+    if (!env.expanded && env.finalized && tasks.length > 1 && !tasks.some(isLive)) {
+      return ` ${arrow} ${theme.fg("muted", formatTaskSummary(tasks))}`;
+    }
+    const rows = formatTaskRows(tasks, Math.max(1, env.width - indent.length), env.expanded);
+    return rows.map((r, i) => (i === 0 ? ` ${arrow} ${r}` : `${indent}${r}`)).join("\n");
   }
 }
 
@@ -200,5 +223,6 @@ export function mountResult<S>(model: RenderModel<S>, args: MountArgs, env: Moun
     setDiffRenderer: (fn) => comp.setDiffRenderer(fn),
     finalize: (opts) => comp.finalize(opts),
     setExpanded: (expanded) => comp.setExpanded(expanded),
+    setTasks: (tasks) => comp.setTasks(tasks),
   };
 }

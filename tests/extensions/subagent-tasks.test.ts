@@ -1,0 +1,68 @@
+/** Live task snapshots (agent:task-update) that frontends render as one row per subagent. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { TaskSnapshot } from "../../src/agent/events.js";
+import { lastUser, setup } from "./subagents-harness.js";
+
+const call = (name: string, args: unknown) => ({ tool_calls: [{ index: 0, id: `${name}${Math.random()}`, function: { name, arguments: JSON.stringify(args) } }] });
+const tick = (ms = 50) => new Promise((r) => setTimeout(r, ms));
+
+function collect(s: ReturnType<typeof setup>) {
+  const all: TaskSnapshot[] = [];
+  s.bus.on("agent:task-update", (t) => { all.push(t); });
+  const last = () => [...new Map(all.map((t) => [t.id, t])).values()];
+  return { all, last };
+}
+
+test("a subagent reports queued, running, its tool calls and tokens, then done, under its tool call", async () => {
+  let turn = 0;
+  const s = setup({ usage: 100, reply: () => (++turn === 1 ? call("grep", { pattern: "foo" }) : { content: "found it" }) });
+  try {
+    const tasks = collect(s);
+    await s.run({ agent: "scout", task: "look" }, undefined, { toolCallId: "call-1" });
+    const statuses = tasks.all.map((t) => t.status);
+    assert.equal(statuses[0], "queued");
+    assert.ok(statuses.includes("running"));
+    assert.ok(tasks.all.some((t) => t.status === "running" && t.activity?.startsWith("grep")));
+    const [final] = tasks.last();
+    assert.equal(tasks.last().length, 1);
+    assert.equal(final!.status, "done");
+    assert.equal(final!.label, "scout");
+    assert.equal(final!.model, "stub");
+    assert.equal(final!.toolCallId, "call-1");
+    assert.equal(final!.background, undefined);
+    assert.equal(final!.tokens, 200);
+    assert.ok(final!.endedAt! >= final!.startedAt);
+  } finally { s.cleanup(); }
+});
+
+test("parallel tasks get a row each; a failure carries its message; background runs are marked", async () => {
+  const s = setup({ reply: (o) => { if (lastUser(o) === "b") throw new Error("endpoint down"); return { content: "ok" }; } });
+  try {
+    const tasks = collect(s);
+    await s.run({ tasks: [{ agent: "scout", task: "a" }, { task: "b" }] }, undefined, { toolCallId: "c2" });
+    const rows = tasks.last();
+    assert.deepEqual(rows.map((t) => [t.label, t.status]), [["scout", "done"], ["ad-hoc", "failed"]]);
+    assert.match(rows[1]!.activity!, /endpoint down/);
+
+    await s.run({ agent: "scout", task: "c", background: true }, undefined, { toolCallId: "c3" });
+    await tick();
+    const bg = tasks.last().at(-1)!;
+    assert.equal(bg.background, true);
+    assert.equal(bg.toolCallId, "c3");
+    assert.equal(bg.status, "done");
+  } finally { s.cleanup(); }
+});
+
+test("workflow steps report under the run_workflow call with their labels", async () => {
+  const s = setup({ reply: () => ({ content: "ok" }) });
+  try {
+    const tasks = collect(s);
+    writeFileSync(join(s.root, "workflows", "two.ts"),
+      'export default async ({ run }) => { await run(null, "one", { label: "planner" }); return run(null, "two", { label: "builder" }); };');
+    await s.exec("run_workflow", { name: "two" }, undefined, { toolCallId: "wf-1" });
+    assert.deepEqual(tasks.last().map((t) => [t.label, t.status, t.toolCallId]), [["planner", "done", "wf-1"], ["builder", "done", "wf-1"]]);
+  } finally { s.cleanup(); }
+});

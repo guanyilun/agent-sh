@@ -90,6 +90,8 @@ export interface ToolExecutionContext {
   ui?: ToolUI;
   /** Aborted on Ctrl-C — tools with subprocess work should listen and clean up. */
   signal?: AbortSignal;
+  /** The call being executed; ties events such as agent:task-update to its transcript entry. */
+  toolCallId?: string;
 }
 
 /** LLM-facing view of a tool — what `adviseToolSchema` advisors return. */
