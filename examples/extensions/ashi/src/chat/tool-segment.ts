@@ -19,7 +19,10 @@ const SHORT_TOOL_NAMES: Record<string, string> = {
 /** Tail-biased middle truncation: keeps the end (e.g. a filename) visible. */
 function truncateMiddle(s: string, max: number): string {
   if (max <= 0) return "";
+  s = s.replace(/\s+/g, " ").trim();
   if (s.length <= max) return s;
+  // Commands read best from the start; paths from the end.
+  if (s.startsWith("$ ")) return s.slice(0, max - 1) + "…";
   if (max === 1) return "…";
   const keep = max - 1;
   const tail = Math.ceil(keep * 0.65);
