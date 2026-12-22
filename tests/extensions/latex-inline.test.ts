@@ -92,12 +92,19 @@ test("latexToUnicode writes simple inline math as Unicode", () => {
     ["\\sin\\theta", "sinθ"],
     ["90^\\circ", "90°"],
     ["a - b", "a − b"],
+    // scripts Unicode lacks are written plainly; the rest still converts
+    ["\\Delta_T", "Δ_T"],
+    ["h_c", "h_c"],
+    ["x_{bc}^{2}", "x_(bc)²"],
+    ["e^{i\\pi Q}", "e^(iπQ)"],
+    ["\\delta g,\\delta\\tau<2.6\\times10^{-5}(\\Delta_T/1\\,\\mu{\\rm K}')", "δg,δτ<2.6×10⁻⁵(Δ_T/1 μK′)"],
+    ["<2.6''\\cdot\\Delta_T", "<2.6′′·Δ_T"],
   ];
   for (const [eq, want] of cases) assert.equal(latexToUnicode(eq), want, eq);
 });
 
 test("latexToUnicode keeps the raw form when any part has no faithful Unicode", () => {
-  for (const eq of ["x_{b}", "\\unknowncommand x", "\\begin{pmatrix}a\\end{pmatrix}", "a & b", "\\hat{xy}", "x^{", "\\mathbb{W}", "   "]) {
+  for (const eq of ["\\unknowncommand x", "\\begin{pmatrix}a\\end{pmatrix}", "a & b", "\\hat{xy}", "x^{", "\\mathbb{W}", "   "]) {
     assert.equal(latexToUnicode(eq), null, eq);
   }
 });
@@ -112,7 +119,8 @@ test("replaceInline uses the fallback when no image is registered, and leaves $$
   const row = "| $10^4$ | $3\\times10^{-11}$ | $\\sigma(\\Omega)$ at 1 nHz |";
   assert.equal(replaceInline(row, () => null, unicodeInline), "| 10⁴ | 3×10⁻¹¹ | σ(Ω) at 1 nHz |");
   assert.equal(replaceInline("then $\\int_a^b f$ too", () => null, unicodeInline), "then ∫ₐᵇ f too");
-  assert.equal(replaceInline("keep $x_{b}$ raw", () => null, unicodeInline), "keep $x_{b}$ raw");
+  assert.equal(replaceInline("keep $\\foo x$ raw", () => null, unicodeInline), "keep $\\foo x$ raw");
+  assert.equal(replaceInline("in $N_b$ terms", () => null, unicodeInline), "in N\\_b terms");
   assert.equal(replaceInline("$$x$$ and $y$", () => null, unicodeInline), "$$x$$ and y");
   // an image, when there is one, still wins
   assert.equal(replaceInline("$x$", () => 7, unicodeInline), SENT(7));

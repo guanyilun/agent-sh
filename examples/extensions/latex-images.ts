@@ -266,9 +266,9 @@ export function replaceInline(
 // ── Unicode fallback for inline math ─────────────────────────────
 
 // Where inline images can't show (iTerm2, Terminal.app, no image support), simple
-// inline math reads better as Unicode text: `3\times10^{-11}` → `3×10⁻¹¹`. Anything
-// without a faithful rendering (an unknown command, a script with no Unicode form)
-// keeps its raw `$…$`.
+// inline math reads better as Unicode text: `3\times10^{-11}` → `3×10⁻¹¹`. A script
+// Unicode has no characters for (subscript T, b, c…) is written plainly: `Δ_T`.
+// An equation with an unknown command or alignment keeps its raw `$…$`.
 
 const GREEK: Record<string, string> = {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ϵ", varepsilon: "ε", zeta: "ζ", eta: "η",
@@ -355,8 +355,13 @@ export function latexToUnicode(eq: string): string | null {
     return out;
   };
   const char = (c: string): string => (c === "-" ? "−" : c === "'" ? "′" : c);
-  const script = (map: Record<string, string>): string =>
-    [...operand()].map((c) => map[c] ?? fail()).join("");
+  // Unicode scripts when every character has one; else plainly, as `_T` or `_(bc)`.
+  const script = (map: Record<string, string>, mark: string): string => {
+    const chars = [...operand()];
+    if (chars.every((c) => c in map)) return chars.map((c) => map[c]).join("");
+    const plain = chars.join("").replace(/\s+/g, "");
+    return plain.length <= 1 ? mark + plain : `${mark}(${plain})`;
+  };
   const raw = (): string => {
     // The argument of \text and friends: its letters as written.
     while (eq[i] === " ") i++;
@@ -393,14 +398,17 @@ export function latexToUnicode(eq: string): string | null {
       const arg = operand();
       return /^[\p{L}\p{N}.]+$/u.test(arg) ? `√${arg}` : `√(${arg})`;
     }
-    return SYMBOLS[name] ?? fail();
+    const symbol = SYMBOLS[name] ?? fail();
+    // TeX drops the space after a command word: `\delta g` is δg.  Kept after operators (a ≤ b) for legibility.
+    if (/^\p{L}$/u.test(symbol)) while (eq[i] === " ") i++;
+    return symbol;
   };
   const sequence = (until?: string): string => {
     let out = "";
     while (i < eq.length && eq[i] !== until) {
       const c = eq[i]!;
-      if (c === "^") { i++; out += script(SUP); }
-      else if (c === "_") { i++; out += script(SUB); }
+      if (c === "^") { i++; out += script(SUP, "^"); }
+      else if (c === "_") { i++; out += script(SUB, "_"); }
       else if (c === "{") out += group();
       else if (c === "}") fail();
       else if (c === "\\") out += command();
