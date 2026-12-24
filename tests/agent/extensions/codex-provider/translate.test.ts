@@ -35,6 +35,29 @@ test("toResponsesRequest: leading system → instructions, later system → deve
   assert.equal(body.tool_choice, undefined);
 });
 
+test("toResponsesRequest: a developer message can explicitly start input without reordering later notes", () => {
+  const messages = [
+    { role: "system", content: "Policy", codex_input: true },
+    { role: "developer", content: "Rules" },
+    { role: "developer", content: "Reference", codex_input: true },
+    { role: "developer", content: "More context" },
+    { role: "user", content: "Question" },
+  ];
+  const body = toResponsesRequest({ model: "gpt-5.5", messages });
+  assert.equal(body.instructions, "Policy\n\nRules");
+  assert.deepEqual(body.input, [
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "Reference" }] },
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "More context" }] },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "Question" }] },
+  ]);
+
+  const folded = toResponsesRequest({
+    model: "gpt-5.5",
+    messages: messages.map((m) => ({ ...m, codex_input: false })),
+  });
+  assert.equal(folded.instructions, "Policy\n\nRules\n\nReference\n\nMore context");
+});
+
 test("toResponsesRequest: images, tool calls, tool outputs, replayed reasoning", () => {
   const reasoningItem = { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "enc" };
   const body = toResponsesRequest({
