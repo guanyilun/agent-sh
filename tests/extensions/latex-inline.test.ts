@@ -2,7 +2,7 @@
  *  escapes, and code spans must not false-match; real inline math must. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import activate, { escapeMarkdown, latexToUnicode, matchInline, replaceInline, unicodeInline } from "../../examples/extensions/latex-images.js";
+import activate, { escapeMarkdown, latexToUnicode, matchDisplay, matchInline, replaceInline, unicodeInline } from "../../examples/extensions/latex-images.js";
 
 // Sequential ids so the sentinel for each matched span is identifiable.
 function withCounter(): (eq: string) => number {
@@ -115,31 +115,78 @@ test("Unicode output is escaped so markdown and table cells show it as written",
   assert.equal(unicodeInline("a \\mid b"), "a \\| b");
 });
 
-test("replaceInline uses the fallback when no image is registered, and leaves $$…$$ alone", () => {
+test("replaceInline uses the fallback when no image is registered", () => {
   const row = "| $10^4$ | $3\\times10^{-11}$ | $\\sigma(\\Omega)$ at 1 nHz |";
   assert.equal(replaceInline(row, () => null, unicodeInline), "| 10⁴ | 3×10⁻¹¹ | σ(Ω) at 1 nHz |");
   assert.equal(replaceInline("then $\\int_a^b f$ too", () => null, unicodeInline), "then ∫ₐᵇ f too");
   assert.equal(replaceInline("keep $\\foo x$ raw", () => null, unicodeInline), "keep $\\foo x$ raw");
   assert.equal(replaceInline("in $N_b$ terms", () => null, unicodeInline), "in N\\_b terms");
-  assert.equal(replaceInline("$$x$$ and $y$", () => null, unicodeInline), "$$x$$ and y");
+  assert.equal(replaceInline("$$x$$ and $y$", () => null, unicodeInline), "x and y");
+  assert.equal(replaceInline("$$x$$ and $y$", () => null), "$$x$$ and $y$");
+  assert.equal(replaceInline("$$\\foo$$", () => null, unicodeInline), "$$\\foo$$");
   // an image, when there is one, still wins
   assert.equal(replaceInline("$x$", () => 7, unicodeInline), SENT(7));
 });
 
-test("the extension falls back to Unicode inline math where inline images can't show", () => {
-  type Pipe = { blocks: { type: string; text?: string }[]; images?: boolean };
+test("\\(…\\) is inline math", () => {
+  assert.equal(replaceInline("let \\(x\\) be", withCounter()), `let ${SENT(0)} be`);
+  assert.equal(replaceInline("\\( 10^4 \\)5", () => null, unicodeInline), "10⁴5");
+  assert.equal(replaceInline("wraps \\(a\n+ b\\) here", () => null, unicodeInline), "wraps a + b here");
+  assert.equal(replaceInline("code `\\(x\\)` and\n```\n\\(y\\)\n```", withCounter()), "code `\\(x\\)` and\n```\n\\(y\\)\n```");
+  // no closer: untouched; unconvertible: the source shows, backslashes included
+  assert.equal(replaceInline("open \\(x", withCounter()), "open \\(x");
+  assert.equal(replaceInline("\\(\\foo\\)", () => null, unicodeInline), "\\\\(\\\\foo\\\\)");
+});
+
+test("\\[…\\] is display math, but escaped brackets are not", () => {
+  const text = "supplies\n\n\\[\n29\\cdot45=1305\n\\]\n\ndiagonal positions.";
+  assert.equal(replaceInline(text, () => null, unicodeInline), "supplies\n\n29·45=1305\n\ndiagonal positions.");
+  assert.deepEqual(matchDisplay("\\[\n1305/9=145.\n\\]", 0), { eq: "1305/9=145.", end: 17 });
+  assert.deepEqual(matchDisplay("\\[a \\\\[2pt] b\\]", 0), { eq: "a \\\\[2pt] b", end: 15 });
+  for (const s of ["see \\[1\\] and \\[Smith 2020\\]", "\\[x\\](http://a_b)", "- \\[ \\] todo", "`\\[x=1\\]`"]) {
+    assert.equal(replaceInline(s, withCounter(), unicodeInline), s);
+  }
+});
+
+type Pipe = { blocks: { type: string; text?: string }[]; images?: boolean };
+function activated() {
   const pipes = new Map<string, (p: Pipe) => Pipe>();
+  const errors: unknown[] = [];
   const handlers = new Map<string, (...a: unknown[]) => unknown>([["ashi:inline-image:register", () => null]]);
   activate({
-    bus: { emit() {}, on() {}, onPipe: (n: string, f: (p: Pipe) => Pipe) => pipes.set(n, f) },
+    bus: { emit: (n: string, e: unknown) => { if (n === "ui:error") errors.push(e); }, on() {}, onPipe: (n: string, f: (p: Pipe) => Pipe) => pipes.set(n, f) },
     define: (n: string, f: (...a: unknown[]) => unknown) => handlers.set(n, f),
     advise() {}, call: (n: string, ...a: unknown[]) => handlers.get(n)?.(...a), list: () => [...handlers.keys()],
     getExtensionSettings: (_: string, d: object) => d, onDispose() {},
   } as never);
-  const pipe = pipes.get("render:assistant-content");
-  if (!pipe) return; // latex or dvipng missing here: the extension stays off
+  return { pipe: pipes.get("render:assistant-content")!, errors };
+}
+
+test("the extension falls back to Unicode inline math where inline images can't show", () => {
+  const { pipe } = activated();
   for (const images of [true, false]) {
     const out = pipe({ images, blocks: [{ type: "text", text: "noise $\\sigma(\\Omega)$ at $10^{-9}$" }] });
     assert.equal(out.blocks[0]!.text, "noise σ(Ω) at 10⁻⁹", `images: ${images}`);
   }
+});
+
+test("without latex installed, math still shows as Unicode", () => {
+  const PATH = process.env.PATH;
+  process.env.PATH = "/nonexistent";
+  try {
+    const { pipe, errors } = activated();
+    assert.deepEqual(errors, []);
+    const out = pipe({ images: true, blocks: [{ type: "text", text: "is \\(10^4\\):\n\n\\[\n29\\cdot45\n\\]" }] });
+    assert.deepEqual(out.blocks, [{ type: "text", text: "is 10⁴:\n\n29·45" }]);
+  } finally {
+    process.env.PATH = PATH;
+  }
+});
+
+test("with latex, \\[…\\] becomes an image and code keeps its source", (t) => {
+  const { pipe } = activated();
+  const out = pipe({ images: true, blocks: [{ type: "text", text: "a\n\n\\[\n29\\cdot45\n\\]\n\n`$$x$$`" }] });
+  if (out.blocks.length === 1) return t.skip("latex or dvipng missing");
+  assert.deepEqual(out.blocks.map((b) => b.type), ["text", "image", "text"]);
+  assert.equal(out.blocks[2]!.text, "\n\n`$$x$$`");
 });

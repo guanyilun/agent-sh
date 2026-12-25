@@ -1,17 +1,17 @@
 /**
  * LaTeX image overlay extension.
  *
- * Renders $$...$$ equations as inline terminal images using the same
+ * Renders $$...$$ (in ashi also \[...\]) equations as inline terminal images using the same
  * pipeline as Emacs org-mode: latex → dvipng.
  *
  * Uses the content transform pipeline (createBlockTransform + ContentBlock)
  * so the extension just defines delimiters and a transform function —
  * no manual buffering, no process.stdout hacks.
  *
- * Inline `$…$` math shows as images in ashi on kitty-protocol terminals (kitty,
+ * Inline `$…$` or `\(…\)` math shows as images in ashi on kitty-protocol terminals (kitty,
  * Ghostty); elsewhere simple inline math is written as Unicode text (3×10⁻¹¹).
  *
- * Requirements:
+ * Requirements for images (without them ashi still shows simple math as Unicode):
  *   - latex and dvipng (typically from TeX Live: `brew install --cask mactex`)
  *   - iTerm2, WezTerm, Kitty, or Ghostty terminal
  *
@@ -26,10 +26,11 @@ import type { ExtensionContext } from "agent-sh/types";
 
 // Settings loaded in activate() via ctx.getExtensionSettings
 // inlineScale: inline math font vs ~1 em of text (1.0 ≈ text, <1 smaller).
-// inlineUnicode: where inline images can't show, write simple inline math as Unicode text.
+// inlineUnicode: where images can't show, write simple math as Unicode text.
 let config = { dpi: 300, fgColor: "d4d4d4", inlineScale: 1.0, inlineUnicode: true };
 
 let magickBin: string | null = null;
+let hasLatex = false;
 
 /** Encode PNG as iTerm2 or Kitty inline image escape sequence. */
 function encodeImage(data: Buffer): string {
@@ -173,23 +174,67 @@ type Block =
   | { type: "code-block"; language: string; code: string };
 type ContentPipe = { blocks: Block[]; images?: boolean };
 
+/** End of the code span or fence opening at `i`: N backticks close on the next run of exactly N. */
+function codeEnd(text: string, i: number): number | null {
+  let n = 1;
+  while (text[i + n] === "`") n++;
+  for (const m of text.slice(i + n).matchAll(/`+/g)) if (m[0].length === n) return i + n + m.index + n;
+  return null;
+}
+
+/** Display math opening at `i`: `$$…$$`, or `\[…\]` when it isn't an escaped bracket such as `\[1\]`. */
+export function matchDisplay(text: string, i: number): { eq: string; end: number } | null {
+  const bracket = text.startsWith("\\[", i);
+  if (!bracket && !text.startsWith(EQ_DELIM, i)) return null;
+  const close = text.indexOf(bracket ? "\\]" : EQ_DELIM, i + 2);
+  if (close === -1) return null;
+  const eq = text.slice(i + 2, close).trim();
+  const end = close + 2;
+  if (!eq) return null;
+  if (bracket) {
+    if (/\n\s*\n/.test(eq) || text[end] === "(") return null;
+    const alone = /(^|\n)[ \t>]*$/.test(text.slice(0, i)) && /^[ \t]*[.,;]?[ \t]*(\n|$)/.test(text.slice(end));
+    if (!alone && !/[\\^_=]/.test(eq)) return null;
+  }
+  return { eq, end };
+}
+
+/** Inline `\(…\)`; may wrap over a line but not a paragraph. */
+function matchParen(text: string, i: number): { eq: string; end: number } | null {
+  if (!text.startsWith("\\(", i)) return null;
+  const close = text.indexOf("\\)", i + 2);
+  if (close === -1) return null;
+  const inner = text.slice(i + 2, close);
+  const eq = inner.replace(/\s+/g, " ").trim();
+  return !eq || /\n\s*\n/.test(inner) ? null : { eq, end: close + 2 };
+}
+
+/** Turns display math into images; an equation that doesn't render stays in the text. */
 function splitEquations(text: string): Block[] {
   const out: Block[] = [];
+  let start = 0;
   let i = 0;
   while (i < text.length) {
-    const open = text.indexOf(EQ_DELIM, i);
-    if (open === -1) {
-      const rest = text.slice(i);
-      if (rest) out.push({ type: "text", text: rest });
-      break;
+    if (text[i] === "`") {
+      const end = codeEnd(text, i);
+      if (end !== null) { i = end; continue; }
+      while (text[i] === "`") i++;
+      continue;
     }
-    const close = text.indexOf(EQ_DELIM, open + EQ_DELIM.length);
-    if (close === -1) { out.push({ type: "text", text: text.slice(i) }); break; }
-    if (open > i) out.push({ type: "text", text: text.slice(i, open) });
-    const png = renderEquationCached(text.slice(open + EQ_DELIM.length, close).trim());
-    out.push(png ? { type: "image", data: png } : { type: "text", text: text.slice(open, close + EQ_DELIM.length) });
-    i = close + EQ_DELIM.length;
+    const m = matchDisplay(text, i);
+    if (m) {
+      const png = renderEquationCached(m.eq);
+      if (png) {
+        if (i > start) out.push({ type: "text", text: text.slice(start, i) });
+        out.push({ type: "image", data: png });
+        start = m.end;
+      }
+      i = m.end;
+      continue;
+    }
+    i += text[i] === "\\" ? 2 : 1;
   }
+  if (start < text.length) out.push({ type: "text", text: text.slice(start) });
   return out;
 }
 
@@ -212,58 +257,48 @@ export function matchInline(text: string, open: number): { eq: string; end: numb
   return null;
 }
 
-// Replace inline `$…$` with `\x01LI:<id>\x01` sentinels; leaves escapes, inline code
-// spans and `$$…$$` untouched.  When register() returns null the span becomes
-// fallback(eq), or stays literal text when there is none.
+// Replace inline `$…$` and `\(…\)` with `\x01LI:<id>\x01` sentinels; leaves escapes and
+// code untouched.  When register() returns null the span becomes fallback(eq), or stays
+// literal when there is none.  Display math still in the text only takes the fallback.
 export function replaceInline(
   text: string,
   register: (eq: string) => number | null,
   fallback?: (eq: string) => string | null,
 ): string {
+  // Markdown would drop the backslashes of \( and \[, so escape them to show the source.
+  const literal = (from: number, to: number): string =>
+    text[from] === "\\" ? escapeMarkdown(text.slice(from, to)) : text.slice(from, to);
   let out = "";
   let i = 0;
   while (i < text.length) {
     const c = text[i]!;
+    const display = matchDisplay(text, i);
+    if (display) {
+      out += fallback?.(display.eq) ?? literal(i, display.end);
+      i = display.end;
+      continue;
+    }
+    if (c === "$" && text[i + 1] === "$") { out += "$$"; i += 2; continue; }
+    const inline = c === "$" ? matchInline(text, i) : matchParen(text, i);
+    if (inline) {
+      const id = register(inline.eq);
+      out += id !== null ? `\x01LI:${id}\x01` : fallback?.(inline.eq) ?? literal(i, inline.end);
+      i = inline.end;
+      continue;
+    }
     if (c === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
-    if (c === "$" && text[i + 1] === "$") {
-      // Display math left as text (not rendered): its $ are not inline delimiters.
-      const close = text.indexOf("$$", i + 2);
-      const end = close === -1 ? i + 2 : close + 2;
-      out += text.slice(i, end); i = end; continue;
-    }
     if (c === "`") {
-      // Code span: a run of N backticks closes on the next run of exactly N.
-      // An unmatched opening run is a literal backtick — keep scanning after it.
-      let n = 1;
-      while (text[i + n] === "`") n++;
-      let j = i + n;
-      let close = -1;
-      while (j < text.length) {
-        if (text[j] === "`") {
-          let m = 1;
-          while (text[j + m] === "`") m++;
-          if (m === n) { close = j; break; }
-          j += m;
-        } else j++;
-      }
-      if (close === -1) { out += text.slice(i, i + n); i += n; continue; }
-      out += text.slice(i, close + n); i = close + n; continue;
-    }
-    if (c === "$" && text[i + 1] !== "$") {
-      const m = matchInline(text, i);
-      if (m) {
-        const id = register(m.eq);
-        out += id !== null ? `\x01LI:${id}\x01` : fallback?.(m.eq) ?? text.slice(i, m.end);
-        i = m.end;
-        continue;
-      }
+      // An unmatched opening run is literal backticks: keep scanning after it.
+      let end = codeEnd(text, i);
+      if (end === null) { end = i; while (text[end] === "`") end++; }
+      out += text.slice(i, end); i = end; continue;
     }
     out += c; i++;
   }
   return out;
 }
 
-// ── Unicode fallback for inline math ─────────────────────────────
+// ── Unicode fallback ─────────────────────────────────────────────
 
 // Where inline images can't show (iTerm2, Terminal.app, no image support), simple
 // inline math reads better as Unicode text: `3\times10^{-11}` → `3×10⁻¹¹`. A script
@@ -427,7 +462,7 @@ export function latexToUnicode(eq: string): string | null {
   }
 }
 
-/** An inline equation as markdown-safe Unicode text, or null to keep its raw `$…$`. */
+/** An equation as markdown-safe Unicode text, or null to keep its raw `$…$`. */
 export function unicodeInline(eq: string): string | null {
   const text = latexToUnicode(eq);
   return text === null ? null : escapeMarkdown(text);
@@ -450,11 +485,16 @@ export default function activate(ctx: ExtensionContext) {
   try {
     execSync("latex --version", { stdio: "ignore", timeout: 3000 });
     execSync("dvipng --version", { stdio: "ignore", timeout: 3000 });
+    hasLatex = true;
   } catch {
-    bus.emit("ui:error", {
-      message: "latex-images: latex and dvipng required (brew install --cask mactex)",
-    });
-    return;
+    hasLatex = false;
+    // ashi can still show simple math as Unicode, which needs neither.
+    if (ctx.shell || !config.inlineUnicode) {
+      bus.emit("ui:error", {
+        message: "latex-images: latex and dvipng required (brew install --cask mactex)",
+      });
+      return;
+    }
   }
 
   // ImageMagick is optional; only used to shrink inline glyphs (config.inlineScale).
@@ -466,7 +506,7 @@ export default function activate(ctx: ExtensionContext) {
     } catch { /* not installed */ }
   }
 
-  ctx.define("latex:render-equation", (equation: string): Buffer | null => renderEquationCached(equation));
+  if (hasLatex) ctx.define("latex:render-equation", (equation: string): Buffer | null => renderEquationCached(equation));
 
   if (ctx.shell) {
     // Shell streams output, so it buffers $$ spanning chunks; finalized-content
@@ -502,11 +542,11 @@ export default function activate(ctx: ExtensionContext) {
     (bus.onPipe as unknown as (e: string, fn: (p: ContentPipe) => ContentPipe) => void)(
       "render:assistant-content",
       (payload) => {
-        const canInline = ctx.list().includes("ashi:inline-image:register");
+        const canInline = hasLatex && ctx.list().includes("ashi:inline-image:register");
         const register = canInline ? registerInline : () => null;
         const fallback = config.inlineUnicode ? unicodeInline : undefined;
-        // Can't show images reliably → leave $$…$$ as text; inline math may still read as Unicode.
-        if (!payload.images) {
+        // No images here: simple math may still read as Unicode.
+        if (!payload.images || !hasLatex) {
           if (!fallback) return payload;
           return {
             ...payload,

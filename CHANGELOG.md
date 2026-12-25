@@ -10,6 +10,16 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- ashi: theme detection waits up to 1 s for the terminal's reply over SSH, where
+  120 ms could be too short and a light terminal got the dark theme. User
+  messages in the dark theme also set their text color, so they stay readable
+  if detection is wrong.
+- ashi: sets its process title, so tmux on Linux names the window `ashi`, not
+  `node`.
+- latex-images: ashi also reads `\(…\)` and `\[…\]` as math, instead of showing
+  bare brackets around the source. Simple math, display equations included,
+  shows as Unicode when it can't be an image, even without `latex` and `dvipng`
+  installed.
 - Compaction summaries no longer grow without limit. Each compaction lists the
   whole evicted history again, so in long sessions the summary alone could fill
   the context; it is now capped at 32,000 characters, keeping the first user

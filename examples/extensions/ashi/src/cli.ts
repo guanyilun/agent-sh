@@ -107,6 +107,7 @@ Launch (default):
 Reads ~/.agent-sh/settings.json for providers and defaults.`;
 
 async function main(): Promise<void> {
+  process.title = "ashi"; // tmux names windows after the process
   const rawArgs = process.argv.slice(2);
   const sub = rawArgs[0];
   const rest = rawArgs.slice(1);

@@ -140,7 +140,7 @@ merge the following setting into `~/.agent-sh/settings.json` and restart `ashi`.
 
 | Mode | Behavior |
 | --- | --- |
-| `auto` (default) | Query the terminal background once with OSC 11 and select the light or dark palette. If no usable reply arrives within 120 ms, use `COLORFGBG` when available, then fall back to dark. |
+| `auto` (default) | Query the terminal background once with OSC 11 and select the light or dark palette. If no usable reply arrives within 120 ms (1 s over SSH), use `COLORFGBG` when available, then fall back to dark. |
 | `terminal` | Use the terminal's ANSI colors for accents, code and diffs. Leave message and tool backgrounds transparent. |
 | `light` | Use dark text and accents with pale message and diff backgrounds. |
 | `dark` | Use the original dark palette. |

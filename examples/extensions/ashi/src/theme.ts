@@ -16,6 +16,7 @@ const VARS: Record<string, string> = {
   accent: "#8abeb7",
   selectedBg: "#3a3a4a",
   userMsgBg: "#343541",
+  userMsgText: "#e4e4e4",
   toolPendingBg: "#282832",
   toolSuccessBg: "#283228",
   toolErrorBg: "#3c2828",
@@ -35,7 +36,7 @@ const RAW = {
   thinkingText: "gray",
   selectedBg: "selectedBg",
   userMessageBg: "userMsgBg",
-  userMessageText: "",
+  userMessageText: "userMsgText", // explicit: the default color may be dark ink
   toolPendingBg: "toolPendingBg",
   toolSuccessBg: "toolSuccessBg",
   toolErrorBg: "toolErrorBg",

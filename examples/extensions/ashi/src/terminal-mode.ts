@@ -9,12 +9,17 @@ export function applyOutputMode(rawOutput: boolean | undefined): void {
   } catch { /* best effort */ }
 }
 
+/** The reply crosses the network over SSH, so allow for a slow link. */
+export function backgroundTimeoutMs(env: NodeJS.ProcessEnv): number {
+  return env.SSH_CONNECTION || env.SSH_TTY ? 1000 : 120;
+}
+
 /** Ask for the canvas once, before pi-tui takes over stdin. Preserve any typeahead byte for byte. */
 export async function detectBackground(
   input: NodeJS.ReadStream = process.stdin,
   output: Pick<NodeJS.WriteStream, "isTTY" | "write"> = process.stdout,
   env = process.env,
-  timeoutMs = 120,
+  timeoutMs = backgroundTimeoutMs(env),
 ): Promise<"light" | "dark"> {
   const fallback = envBackground(env.COLORFGBG) ?? "dark";
   if (!input.isTTY || !output.isTTY || env.TERM === "dumb" || input.readableFlowing) return fallback;
