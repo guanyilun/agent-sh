@@ -60,3 +60,15 @@ test("estimate after replaceMessages keeps the system/tools overhead", () => {
   assert.equal(after, 5_000 + lv.estimateTokens());
   assert.ok(after < before);
 });
+
+test("estimate after replaceMessages scales down when the local estimate overcounts", () => {
+  const lv = new LiveView();
+  for (let i = 0; i < 20; i++) lv.addUserMessage("x".repeat(4000));
+  const raw = lv.estimateTokens();
+  lv.updateApiTokenCount(Math.floor(raw / 2));
+  const before = lv.estimatePromptTokens();
+  lv.replaceMessages(lv.get().slice(-15));
+  const after = lv.estimatePromptTokens();
+  assert.ok(after < before, `${before} -> ${after}`);
+  assert.ok(Math.abs(after - lv.estimateTokens() / 2) <= 2);
+});
