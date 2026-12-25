@@ -20,6 +20,16 @@ Releases before this file are recorded in the git tags and GitHub releases.
   bare brackets around the source. Simple math, display equations included,
   shows as Unicode when it can't be an image, even without `latex` and `dvipng`
   installed.
+- Compaction summaries no longer grow without limit. Each compaction lists the
+  whole evicted history again, so in long sessions the summary alone could fill
+  the context; it is now capped at 32,000 characters, keeping the first user
+  message and the newest entries.
+- The token count after compaction is scaled to the provider's count when the
+  local estimate is too high (e.g. encrypted reasoning), so it is comparable
+  with the count before.
+- ashi: compaction can cut inside a long tool loop, instead of keeping
+  everything since the last message without tool calls, and counts reasoning
+  toward the amount it keeps.
 
 ## [0.18.1] - 2026-12-22
 

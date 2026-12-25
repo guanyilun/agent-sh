@@ -109,9 +109,25 @@ export function stripContextWrappers(content: string): string {
   }
 }
 
-export function renderEvictedSummary(evicted: AgentShMessage[]): string {
+const EVICTED_SUMMARY_MAX_CHARS = 32_000;
+
+/** Covers the whole evicted history on every compaction, so it is capped: first user message, then the newest lines. */
+export function renderEvictedSummary(evicted: AgentShMessage[], maxChars = EVICTED_SUMMARY_MAX_CHARS): string {
   const lines = evicted.map((m) => `- ${summarizeMessage(m)}`);
-  return `${lines.length} message(s) elided\n${lines.join("\n")}`;
+  const header = `${lines.length} message(s) elided`;
+  const firstUser = evicted.findIndex((m) => m.role === "user");
+  let room = maxChars - (firstUser >= 0 ? lines[firstUser]!.length + 1 : 0);
+  let start = lines.length;
+  while (start > 0 && room >= lines[start - 1]!.length + 1) room -= lines[--start]!.length + 1;
+  if (start === 0) return [header, ...lines].join("\n");
+  const keepFirst = firstUser >= 0 && firstUser < start;
+  const omitted = start - (keepFirst ? 1 : 0);
+  return [
+    header,
+    ...(keepFirst ? [lines[firstUser]!] : []),
+    ...(omitted > 0 ? [`- … ${omitted} older message(s) not listed`] : []),
+    ...lines.slice(start),
+  ].join("\n");
 }
 
 export class SessionStore {

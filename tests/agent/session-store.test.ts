@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { SessionStore, summarizeMessage } from "../../src/agent/session-store.js";
+import { SessionStore, renderEvictedSummary, summarizeMessage } from "../../src/agent/session-store.js";
 
 let tmpDir: string;
 
@@ -149,4 +149,18 @@ describe("SessionStore", () => {
     await fsp.writeFile(file, '{"type":"message","id":"x","parentId":"none","timestamp":0,"message":{"role":"user","content":"oops"}}\n');
     assert.throws(() => new SessionStore(file), /lacks a session header/);
   });
+});
+
+test("renderEvictedSummary stays bounded, keeping the first user message and the newest lines", () => {
+  const msgs = [
+    { role: "user" as const, content: "the original task" },
+    ...Array.from({ length: 2000 }, (_, i) => ({ role: "assistant" as const, content: `step ${i} ${"x".repeat(100)}` })),
+  ];
+  const out = renderEvictedSummary(msgs);
+  assert.ok(out.length < 33_000, `length ${out.length}`);
+  assert.match(out, /^2001 message\(s\) elided\n- user: the original task\n- … \d+ older message\(s\) not listed\n/);
+  assert.match(out, /step 1999 /);
+  const short = renderEvictedSummary(msgs.slice(0, 3));
+  assert.doesNotMatch(short, /not listed/);
+  assert.equal(short.split("\n").length, 4);
 });

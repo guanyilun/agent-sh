@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findCutPoint, isSafeCutPoint, estimateMessageTokens, pickBudget } from "../src/compaction.js";
+import { findCutPoint, isSafeCutPoint, pickBudget } from "../src/compaction.js";
 import type { AgentShMessage as AgentMessage } from "agent-sh/session-store";
 
 const userMsg = (text: string): AgentMessage => ({ role: "user", content: text });
@@ -16,24 +16,9 @@ const toolResult = (callId: string, text: string): AgentMessage => ({
   content: text,
 });
 
-test("estimateMessageTokens uses 0.25 chars/token + 20 overhead", () => {
-  assert.equal(estimateMessageTokens(userMsg("abcd")), Math.ceil(4 * 0.25) + 20);
-  assert.equal(estimateMessageTokens(userMsg("")), 20);
-});
-
-test("estimateMessageTokens includes tool_call arguments length", () => {
-  const m = assistantCall("c1", "read_file", "x".repeat(40));
-  assert.equal(estimateMessageTokens(m), Math.ceil(40 * 0.25) + 20);
-});
-
 test("isSafeCutPoint rejects tool result positions", () => {
   const msgs = [userMsg("hi"), assistantCall("c1", "read_file"), toolResult("c1", "ok")];
   assert.equal(isSafeCutPoint(msgs, 2), false);
-});
-
-test("isSafeCutPoint rejects assistant-with-tool-calls positions", () => {
-  const msgs = [userMsg("hi"), assistantCall("c1", "read_file"), toolResult("c1", "ok")];
-  assert.equal(isSafeCutPoint(msgs, 1), false);
 });
 
 test("isSafeCutPoint accepts plain user/assistant positions", () => {
@@ -88,38 +73,31 @@ test("findCutPoint snaps forward past an unsafe cut (tool result)", () => {
   assert.equal(cut, 3, "must snap past the tool_call/tool_result pair");
 });
 
-test("findCutPoint falls back to an earlier safe cut inside a tool loop", () => {
-  const big = "x".repeat(800);
-  const msgs: AgentMessage[] = [
-    userMsg(big),                          // 0
-    assistantMsg(big),                     // 1
-    userMsg("go"),                         // 2 — last safe point
-    assistantCall("c1", "bash", big),      // 3
-    toolResult("c1", big),                 // 4
-    assistantCall("c2", "bash", big),      // 5
-    toolResult("c2", big),                 // 6
-  ];
-  assert.equal(findCutPoint(msgs, 300), 2);
+test("isSafeCutPoint accepts an assistant message with tool calls", () => {
+  const msgs = [userMsg("hi"), assistantCall("c1", "read_file"), toolResult("c1", "ok")];
+  assert.equal(isSafeCutPoint(msgs, 1), true);
 });
 
-test("findCutPoint returns 0 when a tool loop has no safe cut", () => {
+test("findCutPoint cuts inside a long tool loop instead of keeping all of it", () => {
   const big = "x".repeat(800);
-  const msgs: AgentMessage[] = [
-    userMsg(big),
-    assistantCall("c1", "bash", big),
-    toolResult("c1", big),
-  ];
-  assert.equal(findCutPoint(msgs, 100), 0);
+  const msgs: AgentMessage[] = [userMsg("go")];
+  for (let i = 0; i < 50; i++) msgs.push(assistantCall(`c${i}`, "bash", big), toolResult(`c${i}`, big));
+  const cut = findCutPoint(msgs, 1000);
+  assert.ok(cut > 90, `kept ${msgs.length - cut} messages`);
+  assert.equal(msgs[cut]!.role, "assistant");
 });
 
-test("estimateMessageTokens counts an image part flat, not by base64 length", () => {
-  const m = {
-    role: "tool",
-    tool_call_id: "c1",
-    content: [
-      { type: "text", text: "abcd" },
-      { type: "image_url", image_url: { url: "data:image/png;base64," + "A".repeat(250_000) } },
-    ],
-  } as unknown as AgentMessage;
-  assert.equal(estimateMessageTokens(m), Math.ceil(4 * 0.25) + 1600 + 20);
+test("findCutPoint keeps the call when the budget lands on its last result", () => {
+  const msgs: AgentMessage[] = [
+    userMsg("go"),
+    assistantCall("c1", "bash"),
+    toolResult("c1", "x".repeat(8000)),
+  ];
+  assert.equal(findCutPoint(msgs, 100), 1);
+});
+
+test("findCutPoint counts reasoning toward the budget", () => {
+  const thinking = (): AgentMessage => ({ role: "assistant", content: "ok", reasoning_content: "r".repeat(8000) } as AgentMessage);
+  const msgs = [userMsg("go"), thinking(), thinking(), thinking(), thinking()];
+  assert.equal(findCutPoint(msgs, 3000), 3);
 });
