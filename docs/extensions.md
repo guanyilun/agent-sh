@@ -722,7 +722,7 @@ bus.onPipe("agent:response-chunk", (e) => ({
 agent-sh -e ./examples/extensions/latex-images.ts
 ```
 
-In ashi, inline `$…$` math shows as images only in terminals with kitty's graphics protocol (kitty, Ghostty). Everywhere else (iTerm2, WezTerm, Terminal.app), simple inline math is written as Unicode text instead: `$3\times10^{-11}$` becomes `3×10⁻¹¹`. A sub- or superscript Unicode has no characters for is written plainly (`$\Delta_T$` becomes `Δ_T`). An equation with an unknown command or a matrix keeps its raw `$…$`. Set `"latex-images": { "inlineUnicode": false }` to turn the fallback off.
+In ashi, inline `$…$` math shows as images only in terminals with kitty's graphics protocol (kitty, Ghostty). Everywhere else (iTerm2, WezTerm, Terminal.app), and for all math when `latex` or `dvipng` isn't installed, simple math is written as Unicode text instead: `$3\times10^{-11}$` becomes `3×10⁻¹¹`. A sub- or superscript Unicode has no characters for is written plainly (`$\Delta_T$` becomes `Δ_T`). An equation with an unknown command or a matrix keeps its raw `$…$`. Set `"latex-images": { "inlineUnicode": false }` to turn the fallback off. ashi also accepts `\(…\)` for inline and `\[…\]` for display math.
 
 ## Custom Input Modes
 

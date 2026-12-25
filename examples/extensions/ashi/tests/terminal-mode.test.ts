@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { detectBackground } from "../src/terminal-mode.js";
+import { backgroundTimeoutMs, detectBackground } from "../src/terminal-mode.js";
 
 function terminal() {
   const input = Object.assign(new PassThrough(), {
@@ -41,4 +41,13 @@ test("no query is emitted to redirected output", async () => {
   output.isTTY = false;
   assert.equal(await detectBackground(input as unknown as NodeJS.ReadStream, output, {}), "dark");
   assert.equal(output.read(), null);
+});
+
+test("waits longer for the reply over SSH", async () => {
+  assert.equal(backgroundTimeoutMs({}), 120);
+  assert.equal(backgroundTimeoutMs({ SSH_CONNECTION: "a 1 b 22" }), 1000);
+  const { input, output } = terminal();
+  const result = detectBackground(input as unknown as NodeJS.ReadStream, output, { SSH_TTY: "/dev/pts/0" });
+  setTimeout(() => input.write("\x1b]11;rgb:ffff/ffff/ffff\x07"), 250);
+  assert.equal(await result, "light");
 });

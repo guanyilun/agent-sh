@@ -8,6 +8,17 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- ashi: theme detection waits up to 1 s for the terminal's reply over SSH, where
+  120 ms could be too short and a light terminal got the dark theme. User
+  messages in the dark theme also set their text color, so they stay readable
+  if detection is wrong.
+- latex-images: ashi also reads `\(…\)` and `\[…\]` as math, instead of showing
+  bare brackets around the source. Simple math, display equations included,
+  shows as Unicode when it can't be an image, even without `latex` and `dvipng`
+  installed.
+
 ## [0.18.1] - 2026-12-22
 
 0.18.0 was tagged but never reached npm: its publish was refused because the
