@@ -419,6 +419,7 @@ export function latexToUnicode(eq: string): string | null {
     if (IGNORED.has(name)) return "";
     if (FUNCTIONS.has(name)) return name;
     if (TEXT_ARG.has(name)) return raw();
+    if (name === "boxed" || name === "fbox") return operand().trim(); // a drawn box would break on wrap
     if (name === "mathbb" || name === "Bbb") return [...operand()].map((c) => BLACKBOARD[c] ?? fail()).join("");
     if (name in ACCENTS) {
       const arg = operand();

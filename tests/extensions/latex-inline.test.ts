@@ -91,6 +91,8 @@ test("latexToUnicode writes simple inline math as Unicode", () => {
     ["\\left( a \\right)", "( a )"],
     ["\\sin\\theta", "sinθ"],
     ["90^\\circ", "90°"],
+    ["\\boxed{\n\\text{At most one parent.}\n}", "At most one parent."],
+    ["\\boxed{x^2 = 4}", "x² = 4"],
     ["a - b", "a − b"],
     // scripts Unicode lacks are written plainly; the rest still converts
     ["\\Delta_T", "Δ_T"],
