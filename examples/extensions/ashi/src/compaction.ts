@@ -2,11 +2,10 @@ import type { ExtensionContext } from "agent-sh/types";
 import type { MultiSessionStore } from "./multi-session-store.js";
 import type { Capture } from "./capture.js";
 import type { AgentShMessage as AgentMessage } from "agent-sh/session-store";
-import { IMAGE_TOKENS } from "agent-sh/utils/token-estimate.js";
+import { estimateMessagesTokens } from "agent-sh/utils/token-estimate.js";
 
 const KEEP_RECENT_TOKEN_BUDGET = 20_000;
 const FORCE_KEEP_RECENT_TOKEN_BUDGET = 4_000;
-const APPROX_TOKENS_PER_CHAR = 0.25;
 
 export function pickBudget(opts: { force?: boolean; target?: number } | undefined): number {
   if (opts?.force) return FORCE_KEEP_RECENT_TOKEN_BUDGET;
@@ -59,10 +58,10 @@ export function registerCompaction(
 export function findCutPoint(messages: AgentMessage[], tokenBudget: number): number {
   let acc = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
-    acc += estimateMessageTokens(messages[i]!);
+    acc += estimateMessagesTokens([messages[i]!]);
     if (acc >= tokenBudget) {
       for (let cut = i; cut < messages.length; cut++) if (isSafeCutPoint(messages, cut)) return cut;
-      // Mid tool loop nothing after i is safe; keep more rather than cut past the end.
+      // Only tool results after i: keep their call too rather than cut past the end.
       for (let cut = i - 1; cut > 0; cut--) if (isSafeCutPoint(messages, cut)) return cut;
       return 0;
     }
@@ -70,27 +69,7 @@ export function findCutPoint(messages: AgentMessage[], tokenBudget: number): num
   return 0;
 }
 
+/** A tool result can't lead the kept span: its call would be cut away. */
 export function isSafeCutPoint(messages: AgentMessage[], idx: number): boolean {
-  const m = messages[idx];
-  if (!m) return true;
-  if (m.role === "tool") return false;
-  return !(m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0);
-}
-
-export function estimateMessageTokens(m: AgentMessage): number {
-  let chars = 0;
-  let images = 0;
-  if (typeof m.content === "string") chars += m.content.length;
-  else if (Array.isArray(m.content)) {
-    for (const part of m.content as Array<{ type?: string; text?: string }>) {
-      if (part.type === "image_url") images++;
-      else if (typeof part.text === "string") chars += part.text.length;
-    }
-  }
-  if (m.role === "assistant" && m.tool_calls) {
-    for (const t of m.tool_calls) {
-      if (t.type === "function") chars += t.function.arguments.length;
-    }
-  }
-  return Math.ceil(chars * APPROX_TOKENS_PER_CHAR) + images * IMAGE_TOKENS + 20;
+  return messages[idx]?.role !== "tool";
 }

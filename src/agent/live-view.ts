@@ -21,6 +21,8 @@ export class LiveView {
   private lastApiTokenCount: number | null = null;
   private lastApiMessageCount: number = 0;
   private promptOverhead = 0;
+  /** Below 1 when the local estimate overcounts, e.g. encrypted reasoning. */
+  private estimateScale = 1;
 
   // Mid-tool-pair user/system messages are buffered and flushed after
   // the trailing tool_result — splicing into the gap breaks
@@ -265,11 +267,13 @@ export class LiveView {
   updateApiTokenCount(promptTokens: number): void {
     this.lastApiTokenCount = promptTokens;
     this.lastApiMessageCount = this.messages.length;
-    this.promptOverhead = Math.max(0, promptTokens - this.estimateTokens());
+    const estimate = this.estimateTokens();
+    this.promptOverhead = Math.max(0, promptTokens - estimate);
+    this.estimateScale = estimate > promptTokens ? promptTokens / estimate : 1;
   }
 
   estimatePromptTokens(): number {
-    if (this.lastApiTokenCount === null) return this.promptOverhead + this.estimateTokens();
+    if (this.lastApiTokenCount === null) return this.promptOverhead + Math.ceil(this.estimateTokens() * this.estimateScale);
     const trailing = this.messages.length - this.lastApiMessageCount;
     if (trailing <= 0) return this.lastApiTokenCount;
     const trailingMessages = this.messages.slice(this.lastApiMessageCount);
