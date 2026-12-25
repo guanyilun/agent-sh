@@ -167,6 +167,9 @@ function renderInlineCached(equation: string): Buffer | null {
 }
 
 const EQ_DELIM = "$$";
+// Sets a Unicode display equation off from the text. Non-breaking: markdown drops
+// ordinary leading spaces, or reads four of them as a code block.
+const DISPLAY_INDENT = "\u00a0".repeat(4);
 
 type Block =
   | { type: "text"; text: string }
@@ -182,6 +185,11 @@ function codeEnd(text: string, i: number): number | null {
   return null;
 }
 
+/** Whether text[from, to) has its lines to itself, bar quote marks before and punctuation after. */
+function standsAlone(text: string, from: number, to: number): boolean {
+  return /(^|\n)[ \t>]*$/.test(text.slice(0, from)) && /^[ \t]*[.,;]?[ \t]*(\n|$)/.test(text.slice(to));
+}
+
 /** Display math opening at `i`: `$$…$$`, or `\[…\]` when it isn't an escaped bracket such as `\[1\]`. */
 export function matchDisplay(text: string, i: number): { eq: string; end: number } | null {
   const bracket = text.startsWith("\\[", i);
@@ -193,8 +201,7 @@ export function matchDisplay(text: string, i: number): { eq: string; end: number
   if (!eq) return null;
   if (bracket) {
     if (/\n\s*\n/.test(eq) || text[end] === "(") return null;
-    const alone = /(^|\n)[ \t>]*$/.test(text.slice(0, i)) && /^[ \t]*[.,;]?[ \t]*(\n|$)/.test(text.slice(end));
-    if (!alone && !/[\\^_=]/.test(eq)) return null;
+    if (!standsAlone(text, i, end) && !/[\\^_=]/.test(eq)) return null;
   }
   return { eq, end };
 }
@@ -274,7 +281,8 @@ export function replaceInline(
     const c = text[i]!;
     const display = matchDisplay(text, i);
     if (display) {
-      out += fallback?.(display.eq) ?? literal(i, display.end);
+      const shown = fallback?.(display.eq) ?? null;
+      out += shown === null ? literal(i, display.end) : (standsAlone(text, i, display.end) ? DISPLAY_INDENT : "") + shown;
       i = display.end;
       continue;
     }

@@ -8,6 +8,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ## [Unreleased]
 
+### Changed
+
+- ashi: display equations, as images or Unicode, are indented from the text.
+
 ### Fixed
 
 - ashi: theme detection waits up to 1 s for the terminal's reply over SSH, where

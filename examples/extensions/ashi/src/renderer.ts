@@ -43,8 +43,8 @@ export interface ContainerView {
 export interface RenderNodes {
   text(opts?: { paddingX?: number; paddingY?: number }): TextView;
   markdown(opts?: MarkdownOptions): MarkdownView;
-  /** Null when the renderer can't show images. */
-  image(png: Buffer): RenderNode | null;
+  /** Null when the renderer can't show images. `indent`: columns left of the image. */
+  image(png: Buffer, indent?: number): RenderNode | null;
   container(): ContainerView;
   spacer(rows: number): RenderNode;
 }

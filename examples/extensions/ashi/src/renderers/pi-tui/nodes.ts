@@ -216,11 +216,11 @@ export function createNodes(opts: { imageScale?: number } = {}): RenderNodes {
       return view;
     },
 
-    image(png: Buffer): RenderNode | null {
+    image(png: Buffer, indent = IMAGE_INDENT): RenderNode | null {
       const base64 = png.toString("base64");
       const dims = getImageDimensions(base64, "image/png");
       if (!dims) return null;
-      return asNode(new TerminalImage(base64, dims, IMAGE_INDENT, imageScale));
+      return asNode(new TerminalImage(base64, dims, indent, imageScale));
     },
 
     container(): ContainerView {

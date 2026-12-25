@@ -7,6 +7,9 @@ export type RenderBlock =
 
 export type ContentTransform = (blocks: RenderBlock[]) => RenderBlock[];
 
+// Sets display equations off from the text, which starts at column 1.
+const DISPLAY_IMAGE_INDENT = 5;
+
 const stripTrailing = (s: string): string => s.replace(/\s+$/, "");
 
 export class AssistantMessage {
@@ -51,7 +54,7 @@ export class AssistantMessage {
     this.container.addChild(this.nodes.spacer(1));
     for (const block of blocks) {
       if (block.type === "image") {
-        const img = this.nodes.image(block.data);
+        const img = this.nodes.image(block.data, DISPLAY_IMAGE_INDENT);
         if (img) this.container.addChild(img);
       } else if (block.type === "code-block") {
         const m = this.nodes.markdown({ paddingX: 1 });

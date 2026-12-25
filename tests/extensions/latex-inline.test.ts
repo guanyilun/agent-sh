@@ -142,12 +142,19 @@ test("\\(…\\) is inline math", () => {
 
 test("\\[…\\] is display math, but escaped brackets are not", () => {
   const text = "supplies\n\n\\[\n29\\cdot45=1305\n\\]\n\ndiagonal positions.";
-  assert.equal(replaceInline(text, () => null, unicodeInline), "supplies\n\n29·45=1305\n\ndiagonal positions.");
+  assert.equal(replaceInline(text, () => null, unicodeInline), "supplies\n\n\u00a0\u00a0\u00a0\u00a029·45=1305\n\ndiagonal positions.");
   assert.deepEqual(matchDisplay("\\[\n1305/9=145.\n\\]", 0), { eq: "1305/9=145.", end: 17 });
   assert.deepEqual(matchDisplay("\\[a \\\\[2pt] b\\]", 0), { eq: "a \\\\[2pt] b", end: 15 });
   for (const s of ["see \\[1\\] and \\[Smith 2020\\]", "\\[x\\](http://a_b)", "- \\[ \\] todo", "`\\[x=1\\]`"]) {
     assert.equal(replaceInline(s, withCounter(), unicodeInline), s);
   }
+});
+
+test("only display math on its own line is indented", () => {
+  const show = (s: string): string => replaceInline(s, () => null, unicodeInline);
+  assert.equal(show("so $$x^2$$ holds"), "so x² holds");
+  assert.equal(show("> $$x^2$$."), "> \u00a0\u00a0\u00a0\u00a0x².");
+  assert.equal(show("$$\\foo$$"), "$$\\foo$$");
 });
 
 type Pipe = { blocks: { type: string; text?: string }[]; images?: boolean };
@@ -179,7 +186,7 @@ test("without latex installed, math still shows as Unicode", () => {
     const { pipe, errors } = activated();
     assert.deepEqual(errors, []);
     const out = pipe({ images: true, blocks: [{ type: "text", text: "is \\(10^4\\):\n\n\\[\n29\\cdot45\n\\]" }] });
-    assert.deepEqual(out.blocks, [{ type: "text", text: "is 10⁴:\n\n29·45" }]);
+    assert.deepEqual(out.blocks, [{ type: "text", text: "is 10⁴:\n\n\u00a0\u00a0\u00a0\u00a029·45" }]);
   } finally {
     process.env.PATH = PATH;
   }
