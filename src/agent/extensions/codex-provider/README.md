@@ -98,6 +98,23 @@ When a deadline expires, the caller receives an error without SDK-level retries
 that would silently re-upload the same images. User cancellation closes the
 upstream request immediately. The limits above must be positive milliseconds.
 
+## Developer messages in the local proxy
+
+By default, the proxy combines leading `system` and `developer` messages into
+Responses `instructions`. A client can keep reference material separate from
+instructions by marking the first `developer` message that belongs in `input`:
+
+```json
+[
+  { "role": "system", "content": "Project rules" },
+  { "role": "developer", "content": "Reference material", "codex_input": true },
+  { "role": "user", "content": "Question" }
+]
+```
+
+This ends the preamble, so subsequent messages stay in order. The flag is local
+to the proxy, applies only to nonempty `developer` messages, and is not sent to Codex.
+
 ## Caveats
 
 - The Codex backend is not a documented public API. It can change without notice, and codex-provider may need updates when it does.
