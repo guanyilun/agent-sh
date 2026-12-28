@@ -8,6 +8,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ## [Unreleased]
 
+### Added
+
+- ashi: the agent can use `conversation_recall` to browse, search and expand
+  saved messages on the active branch after compaction or a session restart.
+
 ### Changed
 
 - ashi: display equations, as images or Unicode, are indented from the text.

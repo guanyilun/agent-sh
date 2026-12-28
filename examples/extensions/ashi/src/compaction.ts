@@ -1,7 +1,7 @@
 import type { ExtensionContext } from "agent-sh/types";
 import type { MultiSessionStore } from "./multi-session-store.js";
 import type { Capture } from "./capture.js";
-import type { AgentShMessage as AgentMessage } from "agent-sh/session-store";
+import type { SessionStore, AgentShMessage as AgentMessage } from "agent-sh/session-store";
 import { estimateMessagesTokens } from "agent-sh/utils/token-estimate.js";
 
 const KEEP_RECENT_TOKEN_BUDGET = 20_000;
@@ -12,6 +12,15 @@ export function pickBudget(opts: { force?: boolean; target?: number } | undefine
   const target = opts?.target ?? 0;
   if (target > 0) return Math.max(target, FORCE_KEEP_RECENT_TOKEN_BUDGET);
   return KEEP_RECENT_TOKEN_BUDGET;
+}
+
+export function buildLiveBranch(store: SessionStore) {
+  const branch = store.buildBranchWithIds();
+  if (branch.entryIds[0] === null) {
+    const summary = branch.messages[0]!;
+    summary.content += "\nUse conversation_recall to search or browse omitted messages, or expand a bracketed message ID with turn_id.";
+  }
+  return branch;
 }
 
 export function registerCompaction(
@@ -46,7 +55,7 @@ export function registerCompaction(
     await store.appendCompaction(firstKeptId, tokensBefore, customSummary ?? undefined);
 
     // Take messages and ids from one rebuild so capture's index→id map can't drift.
-    const { messages: rebuilt, entryIds } = store.buildBranchWithIds();
+    const { messages: rebuilt, entryIds } = buildLiveBranch(store);
     ctx.call("conversation:replace-messages", rebuilt);
     capture.resetTo(entryIds);
 
