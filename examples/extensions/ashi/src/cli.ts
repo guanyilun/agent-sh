@@ -29,6 +29,7 @@ import { mountAshi } from "./frontend.js";
 import { MultiSessionStore } from "./multi-session-store.js";
 import { registerForkCommands, applyBranchMessages } from "./commands.js";
 import { registerSessionCommands } from "./session-commands.js";
+import { registerRecall } from "./recall.js";
 import { registerCompaction } from "./compaction.js";
 import { registerCapture, type Capture } from "./capture.js";
 import { registerRenderDefaults } from "./hooks.js";
@@ -183,6 +184,7 @@ async function main(): Promise<void> {
   ctx.define("session:current-id", () => store.current().id);
 
   activateAgent(ctx);
+  registerRecall(ctx, () => store.current());
   activateShellContext(ctx);
   await loadBuiltinExtensions(ctx);
 

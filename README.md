@@ -155,7 +155,7 @@ The shell is just one frontend. Because the frontend is itself an extension on t
 
 ### ashi — a standalone coding agent
 
-[**`@guanyilun/ashi`**](examples/extensions/ashi/) is the same `ash` agent in a chat-style TUI, with no shell underneath — just the agent. Installed separately, it reuses agent-sh's backend, tools, slash commands, providers, and skills, and adds session history, in-session branching, and LLM-driven compaction.
+[**`@guanyilun/ashi`**](examples/extensions/ashi/) is the same `ash` agent in a chat-style TUI, with no shell underneath — just the agent. Installed separately, it reuses agent-sh's backend, tools, slash commands, providers, and skills, and adds session history, in-session branching, and compaction with conversation recall.
 
 ```bash
 npm install -g @guanyilun/ashi

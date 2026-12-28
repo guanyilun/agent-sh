@@ -113,9 +113,11 @@ const EVICTED_SUMMARY_MAX_CHARS = 32_000;
 
 /** Covers the whole evicted history on every compaction, so it is capped: first user message, then the newest lines. */
 export function renderEvictedSummary(evicted: AgentShMessage[], maxChars = EVICTED_SUMMARY_MAX_CHARS): string {
-  const lines = evicted.map((m) => `- ${summarizeMessage(m)}`);
+  return renderSummaryLines(evicted.map((m) => `- ${summarizeMessage(m)}`), evicted.findIndex((m) => m.role === "user"), maxChars);
+}
+
+function renderSummaryLines(lines: string[], firstUser: number, maxChars: number): string {
   const header = `${lines.length} message(s) elided`;
-  const firstUser = evicted.findIndex((m) => m.role === "user");
   let room = maxChars - (firstUser >= 0 ? lines[firstUser]!.length + 1 : 0);
   let start = lines.length;
   while (start > 0 && room >= lines[start - 1]!.length + 1) room -= lines[--start]!.length + 1;
@@ -291,10 +293,11 @@ export class SessionStore {
       const c = branch[compactionIdx] as CompactionEntry;
       const firstKeptIdx = branch.findIndex((e) => e.id === c.firstKeptId);
       startIdx = firstKeptIdx >= 0 ? firstKeptIdx : 0;
-      const summary = c.summary ?? renderEvictedSummary(
-        branch.slice(0, startIdx)
-          .filter((e): e is MessageEntry => e.type === "message")
-          .map((e) => e.message),
+      const evicted = branch.slice(0, startIdx).filter((e): e is MessageEntry => e.type === "message");
+      const summary = c.summary ?? renderSummaryLines(
+        evicted.map((e) => `- [${e.id}] ${summarizeMessage(e.message)}`),
+        evicted.findIndex((e) => e.message.role === "user"),
+        EVICTED_SUMMARY_MAX_CHARS,
       );
       messages.push({ role: "user", content: `[Compacted conversation summary]\n${summary}` });
       entryIds.push(null);

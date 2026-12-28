@@ -1,3 +1,4 @@
+import { buildLiveBranch } from "./compaction.js";
 import type { ExtensionContext } from "agent-sh/types";
 import type { MultiSessionStore } from "./multi-session-store.js";
 import type { Capture } from "./capture.js";
@@ -40,7 +41,7 @@ export function applyBranchMessages(
   capture: Capture,
 ): void {
   const store = getStore().current();
-  const messages = store.buildMessages();
+  const { messages, entryIds } = buildLiveBranch(store);
   ctx.call("conversation:replace-messages", messages);
 
   // replace-messages no-ops until the agent backend is active; seeding then desyncs
@@ -52,23 +53,5 @@ export function applyBranchMessages(
     );
   }
 
-  const branch = store.getBranch();
-  let compaction: { firstKeptId: string } | null = null;
-  for (let i = branch.length - 1; i >= 0; i--) {
-    if (branch[i]!.type === "compaction") {
-      compaction = branch[i] as { firstKeptId: string };
-      break;
-    }
-  }
-  const ids: (string | null)[] = [];
-  if (compaction) {
-    ids.push(null);
-    const startIdx = branch.findIndex((e) => e.id === compaction!.firstKeptId);
-    for (let i = Math.max(0, startIdx); i < branch.length; i++) {
-      if (branch[i]!.type === "message") ids.push(branch[i]!.id);
-    }
-  } else {
-    for (const e of branch) if (e.type === "message") ids.push(e.id);
-  }
-  capture.resetTo(ids);
+  capture.resetTo(entryIds);
 }

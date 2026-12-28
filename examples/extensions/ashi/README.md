@@ -5,7 +5,7 @@
 
 `ash` (the built-in agent of [agent-sh](https://github.com/guanyilun/agent-sh)) running as a standalone interactive TUI — no shell underneath, just the agent.
 
-Same backend, tools, slash commands, providers, and skills as `agent-sh`, mounted in a chat-style interface with session history, branching, and LLM-driven compaction.
+Same backend, tools, slash commands, providers, and skills as `agent-sh`, mounted in a chat-style interface with session history, branching, and compaction with conversation recall.
 
 Rendering is **decoupled** — even *how* ashi draws tool calls and results is a swappable render extension. Same agent, same conversation; load a different render extension and the whole TUI restyles, no code changes:
 
@@ -120,14 +120,17 @@ Raw `AgentMessage` objects are stored verbatim (full tool call arguments, tool r
 
 ## Compaction
 
-LLM-driven structured compaction, triggered automatically when prompt tokens cross the threshold or manually with `/compact`:
+When the prompt reaches the configured threshold or you run `/compact`, ashi keeps recent messages and replaces the older messages in the prompt with a summary. The original messages stay in the session file.
 
-1. Walk back from the newest message until ~20K tokens are kept; never cut at tool results or mid–assistant-tool-call group.
-2. LLM summarizes the older span into a structured format (Goal / Constraints / Progress / Decisions / Next Steps / Critical Context).
-3. The live message array becomes `[summary, ...kept messages]`.
-4. The summary is persisted as a `CompactionEntry` carrying `summary`, `firstKeptId`, and `tokensBefore`. Subsequent compactions reference the previous one's summary so chains stay coherent.
+By default, ashi builds a bounded summary from message excerpts with stable IDs. The optional [ashi-compact-llm extension](../ashi-compact-llm.ts) can supply a structured summary instead.
 
-If the LLM call fails or the conversation is too short, falls through to the default eviction.
+The agent can use `conversation_recall` to recover saved text and tool calls on the active branch, even after you resume a session.
+
+- `browse` lists messages newest first.
+- `search` finds case-insensitive literal text in the original messages, including text omitted from the summary.
+- `expand` takes a `turn_id` from a summary, browse or search and returns the message text in pages of up to 12,000 characters.
+
+Follow the returned `offset` to continue. Recall excludes sibling branches, other sessions, shell exchanges, reasoning metadata and binary attachments.
 
 ## Display configuration
 
