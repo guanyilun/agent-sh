@@ -10,7 +10,8 @@ from ._positions import Position, here, start
 
 
 def run(task, *, agent=None, returns=None, tools=None, system=None, model=None, thinking=None, label=None, write=None,
-        max_steps=None, live=None, provider=None, env=None, context_tokens=None, on_cut=None, role=None):
+        max_steps=None, live=None, provider=None, env=None, context_tokens=None, on_cut=None, role=None,
+        priority=None):
     """Give `task` to an agent and get its answer.
 
     The agent starts working straight away, and the call returns an awaitable for the answer, so
@@ -45,7 +46,7 @@ def run(task, *, agent=None, returns=None, tools=None, system=None, model=None, 
     position = here()
     spec = _spec(task, agent, returns, tools=tools, system=system, model=model, thinking=thinking, label=label,
                  write=_paths(write), maxSteps=max_steps, live=live, provider=provider, env=env,
-                 contextTokens=context_tokens, onCut=on_cut, role=role)
+                 contextTokens=context_tokens, onCut=on_cut, role=role, priority=priority)
     return _answer(spec, position.next(), position, returns)
 
 
@@ -82,13 +83,13 @@ class Agent:
         self._last_turn = None
 
     def ask(self, task, *, returns=None, model=None, thinking=None, label=None, max_steps=None, provider=None,
-            on_cut=None, role=None):
+            on_cut=None, role=None, priority=None):
         """Say `task` to the agent and get its answer. Turns happen one at a time, in the order asked.
         A turn cut before submitting its `returns` shape raises RunCut; its steps stay in the conversation."""
         position = here()
         overrides = {name: value for name, value in dict(model=model, thinking=thinking, label=label,
                                                          maxSteps=max_steps, provider=provider,
-                                                         onCut=on_cut).items() if value is not None}
+                                                         onCut=on_cut, priority=priority).items() if value is not None}
         options = dict(self._options)
         if model is not None and provider is None:
             options.pop("provider", None)     # a turn's model names its own provider ("codex:gpt-6-luna"), or the run's

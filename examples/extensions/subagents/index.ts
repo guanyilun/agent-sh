@@ -12,7 +12,8 @@ import { discoverAgents, findAgent, fromRegistration, type AgentDef, type AgentR
 import { ensureBackgroundJobs, JOBS_TOOL } from "agent-sh/agent/background-jobs";
 import type { JobOutcome } from "agent-sh/utils/jobs.js";
 import { Semaphore } from "./semaphore.js";
-import { GlobalSlots, type Release } from "./global-slots.js";
+import { GlobalSlots } from "./global-slots.js";
+import { SlotLease } from "./slot-lease.js";
 import { controlProblem } from "./control.js";
 import { applyRole, applyRoleFresh, rolesProblems, splitProviderModel, type RoleDef, type RoleEntry } from "./models.js";
 import { RunStore } from "./runs.js";
@@ -51,9 +52,9 @@ const PARENT_CONTEXT_CHARS = 12_000;
 const FANOUT_RESULT_CHARS = 24_000;
 const CANCELLED_BY_USER = "cancelled by the user";
 
-interface TaskSpec { agent?: string; label?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number }
+interface TaskSpec { agent?: string; label?: string; task: string; resume?: string; tools?: string[]; system?: string; model?: string; provider?: string; thinking?: string; role?: string; write?: string[]; maxSteps?: number; live?: string; env?: string; contextTokens?: number; priority?: boolean }
 
-const RUN_CONFIG_KEYS = ["agents", "concurrency", "maxIterations", "maxRuns", "budgetTokens", "budgetUncached", "python", "retry", "steerDir", "control", "roles"];
+const RUN_CONFIG_KEYS = ["agents", "concurrency", "maxIterations", "maxRuns", "budgetTokens", "budgetUncached", "python", "retry", "steerDir", "control", "roles", "slotReleaseAfterSec"];
 const RETRY_KEYS = ["windowMin", "firstCall"];
 
 interface RunFileConfig {
@@ -74,6 +75,9 @@ interface RunFileConfig {
   retry?: { windowMin?: number; firstCall?: boolean };
   /** A folder (relative to the run file) where `<label>.steer.md` steers the running agent of that label once. */
   steerDir?: string;
+  /** An agent whose tool calls have run this many seconds gives its concurrency slots back until they return, and
+   *  takes them again ahead of agents not yet started (default 60; 0: never). */
+  slotReleaseAfterSec?: number;
   /** A Unix socket path (relative to the run file) for the run's control socket: status and steer by label. */
   control?: string;
   /** Role name -> model, provider, thinking, over the agent-sh settings' subagents.roles for this run. */
@@ -120,12 +124,15 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       // limits shared by every run of this user ({"my-provider": 4}: provider, provider:model or model), held as lock
       // files in globalConcurrencyDir: an endpoint's capacity, where config.concurrency is one run's choice
       globalConcurrency: {} as Record<string, number>, globalConcurrencyDir: "",
+      // an agent whose tool calls have run this long gives its concurrency slots back until they return (0: never)
+      slotReleaseAfterMs: 60_000,
     }),
     ...definedOnly({
       maxConcurrency: typeof runConfig?.concurrency === "object" ? runConfig.concurrency.default : runConfig?.concurrency,
       maxIterations: runConfig?.maxIterations,
       maxRunsPerWorkflow: runConfig?.maxRuns,
       workflowTokenBudget: runConfig?.budgetTokens,
+      slotReleaseAfterMs: runConfig?.slotReleaseAfterSec === undefined ? undefined : runConfig.slotReleaseAfterSec * 1000,
       backgroundWake: runConfig ? false : undefined,
     }),
   };
@@ -671,10 +678,21 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       },
     } : ctx;
     const writeCheck = Array.isArray(spec.write) ? writeRootsVerdict(spec.write, cwd) : undefined;
+    const own = new AbortController();
+    const runSignal = signal ? AbortSignal.any([signal, own.signal]) : own.signal;
+    const slot = slotFor(spec, def);
+    const lease = new SlotLease({
+      acquireRun: (front) => slot.acquire(front),
+      releaseRun: () => slot.release(),
+      acquireGlobal: async () => {
+        const globalKey = globalSlots.keyFor(spec.provider, spec.model ?? def?.model);
+        return globalKey ? await globalSlots.acquire(globalKey, runSignal) : undefined;
+      },
+    }, settings.slotReleaseAfterMs ?? 0, runSignal);
     const tools = delegatedTools(parent, allowlist)
       .map(tool => ({
         ...tool,
-        execute: async (args, onChunk, execCtx) => {
+        execute: (args, onChunk, execCtx) => lease.during(async () => {
           const detail = describeCall(tool, args, cwd);
           progress?.(detail ? `${tool.name}: ${detail}` : tool.name);
           task.activity(detail ? `${tool.name}: ${detail}` : tool.name);
@@ -689,7 +707,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
             return tool.execute({ ...(args as Record<string, unknown>), ...box, command: `${spec.env}\n${(args as { command: string }).command}` }, onChunk, execCtx);
           }
           return tool.execute({ ...(args as Record<string, unknown>), ...box }, onChunk, execCtx);
-        },
+        }),
       } satisfies ToolDefinition))
       .concat(extra.extraTools ?? []);
 
@@ -703,22 +721,16 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
 
     const meta: SubagentRunMeta = {};
     // The user can stop this agent alone, or steer it, from a frontend (agent:task-cancel, agent:task-steer).
-    const own = new AbortController();
-    const runSignal = signal ? AbortSignal.any([signal, own.signal]) : own.signal;
     const userSteers: string[] = [];
     // Opened here, right before the try that settles it, so a row never stays queued.
     const task = taskStore.open(extra.owner, given.label ?? given.agent ?? "ad-hoc", modelName, {
       cancel: () => own.abort(),
       steer: (text) => { if (extra.inject) extra.inject(text); else userSteers.push(text); },
     });
-    const slot = slotFor(spec, def);
-    await slot.acquire();
-    let heldGlobal: Release | undefined;
     let text: string;
     try {
       // the run's own slot first, then a global one, so a run's queued calls do not hold global slots
-      const globalKey = globalSlots.keyFor(spec.provider, spec.model ?? def?.model);
-      if (globalKey) heldGlobal = await globalSlots.acquire(globalKey, runSignal);
+      await lease.take(!!spec.priority);
       if (runSignal.aborted) throw new Error("cancelled");
       extra.onStart?.();
       task.running();
@@ -736,6 +748,9 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
         dynamicContext: spec.live ? () => readLive(path.resolve(cwd, spec.live!)) : undefined,
         reasoningParams: reasoningParams(spec.thinking ?? def?.thinking ?? defaultThinking(), spec.model ?? def?.model ?? llmClient.model, spec.provider),
         contextWindow: contextWindow(spec.model ?? def?.model ?? llmClient.model, spec.provider),
+        // a model's echoReasoning setting (settings.json, providers.<p>.models[].echoReasoning); unset keeps the echo
+        echoReasoning: findModel(spec.model ?? def?.model ?? llmClient.model, spec.provider)?.echoReasoning,
+        reasoningLevels: findModel(spec.model ?? def?.model ?? llmClient.model, spec.provider)?.reasoningLevels,
         outMeta: meta,
         // Each response is logged with the model and provider that produced it (a turn may override either).
         onUsage: (u) => {
@@ -762,8 +777,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
       task.finish(runSignal.aborted ? "cancelled" : "failed", runSignal.aborted ? undefined : err instanceof Error ? err.message : String(err));
       throw own.signal.aborted && !signal?.aborted ? new Error(CANCELLED_BY_USER) : err;
     } finally {
-      heldGlobal?.();
-      slot.release();
+      lease.close();
     }
     const why = meta.degraded === "iterations" ? "step limit reached" : meta.degraded === "budget" ? "token budget reached" : undefined;
     const status = runSignal.aborted ? "cancelled" : why ? "stopped" : "done";
@@ -828,7 +842,7 @@ export default function activate(ctx: ExtensionContext & AgentContext): void {
     return bus.emitPipe("config:get-thinking", { level: "", levels: [], supported: true }).level || (ctx.call("config:settings")?.get() ?? getSettings()).thinkingLevel || undefined;
   }
 
-  type CatalogModel = { id: string; provider: string; contextWindow?: number; reasoning?: boolean; supportsReasoningEffort?: boolean; reasoningLevels?: string[] };
+  type CatalogModel = { id: string; provider: string; contextWindow?: number; echoReasoning?: boolean; reasoning?: boolean; supportsReasoningEffort?: boolean; reasoningLevels?: string[] };
   // The same id can be listed by several providers (gpt-5.5 on codex and on a gateway): match the run's provider,
   // else the session's active one, and never borrow another provider's entry when the run names its own.
   function findModel(modelId: string, provider?: string): CatalogModel | undefined {
