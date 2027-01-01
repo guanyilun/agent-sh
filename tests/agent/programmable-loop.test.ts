@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const call = (name = "probe", id = "call-1") => ({ index: 0, id, type: "function", function: { name, arguments: '{"path":"file"}' } });
-function harness(rounds: Array<{ text?: string; calls?: ReturnType<typeof call>[]; tokens?: number; error?: string }> = [], ambientContext?: boolean) {
+function harness(rounds: Array<{ text?: string; calls?: ReturnType<typeof call>[]; finish?: string; tokens?: number; error?: string }> = [], ambientContext?: boolean) {
   const handlers = new HandlerRegistry();
   const bus = new EventBus();
   const cache = new Map();
@@ -26,6 +26,7 @@ function harness(rounds: Array<{ text?: string; calls?: ReturnType<typeof call>[
       if (round.error) throw new Error(round.error);
       return (async function* () {
         yield { choices: [{ delta: { content: round.text ?? "", tool_calls: round.calls } }] };
+        if (round.finish) yield { choices: [{ delta: {}, finish_reason: round.finish }] };
         yield { choices: [], usage: { prompt_tokens: 10, completion_tokens: round.tokens ?? 2, total_tokens: 10 + (round.tokens ?? 2) } };
       })();
     },
@@ -61,6 +62,47 @@ test("direct unwired run uses the real multi-round engine, advice, callbacks and
   assert.equal(result.messages[2].role, "tool");
   assert.deepEqual(loop.snapshot().messages, result.messages);
   await loop.dispose();
+});
+
+for (const [finish, args, reason] of [
+  ["tool_calls", '{"path":', /JSON/], ["tool_calls", "[]", /object/],
+  ["length", "{}", /length/], ["content_filter", "{}", /content_filter/],
+] as const) {
+  test(`rejects the entire tool batch before recording or dispatch: ${finish}, ${args}`, async (t) => {
+    const second = { ...call("probe", "call-2"), index: 1, function: { name: "probe", arguments: args } };
+    const { loop, handlers, requests } = harness([{ calls: [call(), second], finish }]);
+    t.after(() => loop.dispose());
+    let dispatched = 0;
+    handlers.advise("tool:execute", (next, ctx) => { dispatched++; return next(ctx); });
+    const result = await loop.run("query", options);
+    assert.equal(dispatched, 0);
+    assert.equal(result.stopReason, "failed");
+    assert.match(result.error!, reason);
+    assert.deepEqual(result.messages.map(m => m.role), ["user"]);
+    assert.equal(result.usage.completion_tokens, 2);
+    assert.equal(requests.length, 1);
+  });
+}
+
+test("an empty argument string still works without a finish reason", async (t) => {
+  const empty = call();
+  empty.function.arguments = "";
+  const { loop, requests } = harness([{ calls: [empty] }]);
+  t.after(() => loop.dispose());
+  const result = await loop.run("query", options);
+  assert.equal(result.stopReason, "completed");
+  assert.equal(result.messages[2].role, "tool");
+  assert.equal(requests[1].messages.find((m: any) => m.tool_calls).tool_calls[0].function.arguments, "{}");
+});
+
+test("length at the run budget keeps earlier results but drops the cut tool call", async (t) => {
+  const { loop } = harness([{ calls: [call()] }, { calls: [call("probe", "cut")], finish: "length" }]);
+  t.after(() => loop.dispose());
+  const result = await loop.run("query", { ...options, budgetTokens: 4 });
+  assert.equal(result.stopReason, "limited");
+  assert.equal(result.limit, "budget");
+  assert.deepEqual(result.messages.filter(m => m.role === "tool").map(m => m.tool_call_id), ["call-1"]);
+  assert.deepEqual(result.messages.map(m => m.role), ["user", "assistant", "tool"]);
 });
 
 for (const limit of ["iterations", "budget", "shouldStop"] as const) {

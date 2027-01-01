@@ -1365,12 +1365,34 @@ export class AgentLoop implements AgentBackend {
       // tool_call → tool_result chain some providers require.
       const result = await this.streamWithRetry(systemPrompt, dynamicContext, signal);
 
-      const { text, toolCalls: streamedToolCalls, extras } = result;
+      const { text, toolCalls: streamedToolCalls, extras, finishReason } = result;
 
       const toolCalls = this.handlers.call("tool-protocol:extract-calls", {
         text,
         streamedCalls: streamedToolCalls,
       }) as ProtocolPendingToolCall[];
+
+      // Validate the whole batch before recording it or starting any sibling.
+      // Some compatible providers omit finish_reason, but an explicit cutoff
+      // invalidates even a call that happens to contain parseable JSON.
+      if (toolCalls.length && (finishReason === "length" || finishReason === "content_filter")) {
+        if (finishReason === "length" && options.budgetTokens !== undefined && runResult.usage.completion_tokens >= options.budgetTokens) {
+          runResult.stopReason = "limited";
+          runResult.limit = "budget";
+          break;
+        }
+        throw new Error(`Incomplete tool-call response (${finishReason}).`);
+      }
+      for (const tc of toolCalls) {
+        // Empty arguments mean no parameters; malformed arguments do not.
+        if (!tc.argumentsJson.trim()) { tc.argumentsJson = "{}"; continue; }
+        let args: unknown;
+        try { args = JSON.parse(tc.argumentsJson); }
+        catch { throw new Error("Invalid JSON in tool-call arguments."); }
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          throw new Error("Tool-call arguments must be a JSON object.");
+        }
+      }
 
       fullResponseText += text;
       runResult.text = fullResponseText;
@@ -1988,17 +2010,6 @@ export class AgentLoop implements AgentBackend {
           blocks: [{ type: "text", text: remaining }],
         });
       }
-    }
-
-    // Normalize arguments JSON — some providers (Alibaba/qwen) strictly
-    // validate `function.arguments` as parseable JSON on the NEXT turn,
-    // and reject empty strings or partial chunks. OpenAI itself is lenient,
-    // so empty "" slips through locally but the replay breaks upstream.
-    for (const tc of pendingToolCalls) {
-      if (!tc) continue;
-      const s = tc.argumentsJson.trim();
-      if (s === "") { tc.argumentsJson = "{}"; continue; }
-      try { JSON.parse(s); } catch { tc.argumentsJson = "{}"; }
     }
 
     // Echo reasoning only for modes that opt in (e.g. DeepSeek-R1).
