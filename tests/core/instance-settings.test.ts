@@ -210,6 +210,30 @@ test("agent bootstrap resolves providers and compact controls through the contex
   }
 });
 
+test("provider refresh updates and clears request defaults without replacing the transport", async (t) => {
+  const local = { apiKey: "key", baseURL: "https://instance.example", defaultModel: "m" };
+  const core = createCore({ settingsService: createSettingsService({
+    defaultProvider: "local", providers: { local: { ...local, requestBody: { route: "old" } } },
+  }) });
+  t.after(() => core.kill());
+  agentBackend(core.extensionContext({ quit: () => {} }));
+  core.bus.emit("core:extensions-loaded", { names: [] });
+  await core.activateBackend();
+  const client = core.handlers.call("llm:get-client");
+  const transport = client.client;
+  const sent: Record<string, unknown>[] = [];
+  t.mock.method(transport.chat.completions, "create", (body: Record<string, unknown>) => sent.push(body));
+  client.stream({ messages: [] });
+  for (const provider of [{ ...local, requestBody: { route: "new" } }, local]) {
+    core.settings.setSessionOverlay({ providers: { local: provider } });
+    core.bus.emit("agent:providers:changed", {});
+    assert.equal(client.client, transport);
+    client.stream({ messages: [] });
+  }
+  assert.deepEqual(sent.map(body => body.route), ["old", "new", undefined]);
+  assert.ok(!("route" in sent[2]));
+});
+
 test.after(() => {
   clearSessionOverlay();
   rmSync(home, { recursive: true, force: true });

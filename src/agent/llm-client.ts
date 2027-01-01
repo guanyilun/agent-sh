@@ -91,6 +91,11 @@ export class LlmClient {
     this.model = newConfig.model;
   }
 
+  /** Replace defaults for future requests and forks, leaving the SDK client in place. */
+  setRequestBody(requestBody: LlmClientConfig["requestBody"]): void {
+    this.config = { ...this.config, requestBody };
+  }
+
   /** Drop credentials when the active provider loses its key or endpoint. */
   disable(): void {
     this.client = undefined;
