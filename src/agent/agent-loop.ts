@@ -1575,7 +1575,7 @@ export class AgentLoop implements AgentBackend {
         }
         for (const r of collectedResults) {
           if (!r.isError) continue;
-          const tc = toolCalls.find(t => t.id === r.callId || t.name === r.toolName);
+          const tc = toolCalls.find(t => t.id === r.callId);
           if (!tc) continue;
           try {
             const args = JSON.parse(tc.argumentsJson);
@@ -1598,7 +1598,7 @@ export class AgentLoop implements AgentBackend {
         if (!resolved) {
           for (const r of collectedResults) {
             if (r.isError) continue;
-            const tc = toolCalls.find(t => t.id === r.callId || t.name === r.toolName);
+            const tc = toolCalls.find(t => t.id === r.callId);
             if (!tc) continue;
             try {
               const args = JSON.parse(tc.argumentsJson);
@@ -1639,7 +1639,7 @@ export class AgentLoop implements AgentBackend {
       // structure.
       for (const r of collectedResults) {
         const content = typeof r.content === "string" ? r.content : String(r.content);
-        const tc = toolCalls.find(t => t.id === r.callId || t.name === r.toolName);
+        const tc = toolCalls.find(t => t.id === r.callId);
         let args: Record<string, unknown> = {};
         try { args = tc ? JSON.parse(tc.argumentsJson) : {}; } catch {}
         this.bus.emit("conversation:message-appended", {

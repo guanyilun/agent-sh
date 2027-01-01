@@ -150,6 +150,23 @@ test("injected dispatch stays inside policy; mutations invalidate the runtime cw
   await loop.dispose();
 });
 
+test("parallel calls to the same tool keep their own arguments in message events", async (t) => {
+  const calls = ["a", "b"].map((path, index) => ({
+    ...call("lookup", `call-${index}`), index, function: { name: "lookup", arguments: JSON.stringify({ path }) },
+  }));
+  const { loop, bus } = harness([{ calls }]);
+  t.after(() => loop.dispose());
+  loop.registerTool({ name: "lookup", description: "lookup", input_schema: {},
+    execute: async ({ path }) => ({ content: `result:${path}`, exitCode: 0, isError: false }) });
+  const events: unknown[] = [];
+  bus.on("conversation:message-appended", (e) => {
+    if (e.role === "tool") events.push([e.content, e.toolArgs?.path]);
+  });
+  const result = await loop.run("query", options);
+  assert.equal(result.stopReason, "completed");
+  assert.deepEqual(events, [["result:a", "a"], ["result:b", "b"]]);
+});
+
 test("parallel tool completion order does not reorder wire results or message callbacks", async () => {
   const second = { ...call("fast", "call-2"), index: 1 };
   const { loop } = harness([{ calls: [call("slow"), second] }, { text: "final" }]);
