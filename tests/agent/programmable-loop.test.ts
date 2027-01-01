@@ -84,6 +84,36 @@ for (const [finish, args, reason] of [
   });
 }
 
+for (const [kind, id] of [["missing", undefined], ["blank", " \t"], ["non-string", 42], ["duplicate", "call-1"]] as const) {
+  test(`rejects a ${kind} tool call ID before dispatching any sibling`, async (t) => {
+    const second = { ...call(), index: 1 };
+    Object.assign(second, { id }); // Simulate an invalid provider response.
+    second.function.arguments = "";
+    const { loop, handlers, requests } = harness([
+      { calls: [call("probe", "prior")] }, { calls: [call(), second], finish: "tool_calls" },
+    ]);
+    t.after(() => loop.dispose());
+    const dispatched: string[] = [];
+    handlers.advise("tool:execute", (next, ctx) => { dispatched.push(ctx.id); return next(ctx); });
+    const result = await loop.run("query", options);
+    assert.deepEqual(dispatched, ["prior"]);
+    assert.equal(result.stopReason, "failed");
+    assert.match(result.error!, /tool call ID/i);
+    assert.deepEqual(result.messages.map(m => m.role), ["user", "assistant", "tool"]);
+    assert.equal(result.messages[2].tool_call_id, "prior");
+    assert.equal(result.usage.completion_tokens, 4);
+    assert.equal(requests.length, 2);
+  });
+}
+
+test("tool call IDs can be reused in a later batch", async (t) => {
+  const { loop } = harness([{ calls: [call()] }, { calls: [call()] }]);
+  t.after(() => loop.dispose());
+  const result = await loop.run("query", options);
+  assert.equal(result.stopReason, "completed");
+  assert.deepEqual(result.messages.filter(m => m.role === "tool").map(m => m.tool_call_id), ["call-1", "call-1"]);
+});
+
 test("an empty argument string still works without a finish reason", async (t) => {
   const empty = call();
   empty.function.arguments = "";

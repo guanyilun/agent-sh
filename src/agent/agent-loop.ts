@@ -1383,7 +1383,12 @@ export class AgentLoop implements AgentBackend {
         }
         throw new Error(`Incomplete tool-call response (${finishReason}).`);
       }
+      // Result ordering and attribution require unambiguous IDs within this batch.
+      const callIds = new Set<string>();
       for (const tc of toolCalls) {
+        if (typeof tc?.id !== "string" || !tc.id.trim()) throw new Error("Missing or invalid tool call ID.");
+        if (callIds.has(tc.id)) throw new Error("Duplicate tool call ID in one batch.");
+        callIds.add(tc.id);
         // Empty arguments mean no parameters; malformed arguments do not.
         if (!tc.argumentsJson.trim()) { tc.argumentsJson = "{}"; continue; }
         let args: unknown;
