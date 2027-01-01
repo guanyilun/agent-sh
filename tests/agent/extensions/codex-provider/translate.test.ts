@@ -58,6 +58,28 @@ test("toResponsesRequest: a developer message can explicitly start input without
   assert.equal(folded.instructions, "Policy\n\nRules\n\nReference\n\nMore context");
 });
 
+test("toResponsesRequest: a leading flagged developer message leaves instructions empty", () => {
+  const body = toResponsesRequest({ model: "test", messages: [
+    { role: "developer", content: "Rules", codex_input: true },
+    { role: "user", content: "Question" },
+  ] });
+  assert.equal(body.instructions, "");
+  assert.deepEqual(body.input, [
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "Rules" }] },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "Question" }] },
+  ]);
+});
+
+test("toResponsesRequest: a flagged empty developer message does not end the preamble", () => {
+  const body = toResponsesRequest({ model: "test", messages: [
+    { role: "developer", content: "", codex_input: true },
+    { role: "system", content: "Rules" },
+    { role: "user", content: "Question" },
+  ] });
+  assert.equal(body.instructions, "Rules");
+  assert.deepEqual(body.input, [{ type: "message", role: "user", content: [{ type: "input_text", text: "Question" }] }]);
+});
+
 test("toResponsesRequest: images, tool calls, tool outputs, replayed reasoning", () => {
   const reasoningItem = { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "enc" };
   const body = toResponsesRequest({
