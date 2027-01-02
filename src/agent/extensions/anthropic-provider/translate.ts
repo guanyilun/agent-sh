@@ -370,8 +370,11 @@ export class AnthropicStreamTranslator {
     if (content.some((b) => b.type === "thinking" || b.type === "redacted_thinking")) {
       out.push(this.chunk({ reasoning_details: [{ index: 0, type: CONTENT_DETAIL_TYPE, content }] }));
     }
-    const finish = (this.stopReason && FINISH[this.stopReason]) ?? (this.toolCount ? "tool_calls" : "stop");
-    out.push(this.chunk({}, finish));
+    // A complete tool block alone doesn't mean the message finished. The
+    // stream can end before message_delta supplies the actual stop reason.
+    const finish = this.stopReason && FINISH[this.stopReason];
+    if (this.toolCount && !finish) throw new Error("Anthropic tool call ended without a recognized stop_reason.");
+    out.push(this.chunk({}, finish ?? "stop"));
     if (this.sawUsage) {
       const prompt = this.input + this.cacheRead + this.cacheWrite;
       out.push({

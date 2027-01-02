@@ -10,6 +10,8 @@ export interface ChatMessage {
   tool_calls?: ChatToolCall[];
   tool_call_id?: string;
   reasoning_details?: unknown;
+  /** Proxy-only: start Responses input at this developer message. */
+  codex_input?: boolean;
 }
 
 export interface ChatTool {
@@ -93,6 +95,7 @@ export function toResponsesRequest(
     if (m.role === "system" || m.role === "developer") {
       const text = textOf(m.content);
       if (!text) continue;
+      if (m.role === "developer" && m.codex_input === true) inPreamble = false;
       if (inPreamble) instructions.push(text);
       else input.push({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
       continue;

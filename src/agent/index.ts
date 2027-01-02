@@ -261,6 +261,12 @@ export default function agentBackend(ctx: ExtensionContext): void {
     refreshSettingsProviders();
     resolvedProviders = computeResolvedProviders();
     if (!resolved) return;
+    // The loop rebuilds the transport only for key/URL changes. Body defaults
+    // can change independently, including removal of the last override.
+    if (ashActive) {
+      const { provider } = ctx.call("agent:get-model");
+      llmClient.setRequestBody(settingsService.get().providers?.[provider]?.requestBody);
+    }
     bus.emit("agent:models-changed", {});
     if (!ashActive) return;
     if (buildModels().some((m) => m.id === llmClient.model)) return;

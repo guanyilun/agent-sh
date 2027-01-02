@@ -98,6 +98,26 @@ When a deadline expires, the caller receives an error without SDK-level retries
 that would silently re-upload the same images. User cancellation closes the
 upstream request immediately. The limits above must be positive milliseconds.
 
+## Developer messages in the local proxy
+
+By default, the proxy combines leading `system` and `developer` messages into
+Responses `instructions`. Set `codex_input: true` on any nonempty `developer`
+message to start `input` there. [OpenAI's prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
+recommends putting reusable instructions at the start of `input`: on GPT-6.2
+and later, top-level `instructions` follow `input` and are not cached.
+
+```json
+[
+  { "role": "system", "content": "Rules for this request" },
+  { "role": "developer", "content": "Reusable project rules", "codex_input": true },
+  { "role": "user", "content": "Question" }
+]
+```
+
+To put all the rules in `input`, start with the flagged `developer` message.
+The proxy then sends `instructions: ""`. Empty messages are ignored, later
+messages stay in order, and the flag itself is never sent to Codex.
+
 ## Caveats
 
 - The Codex backend is not a documented public API. It can change without notice, and codex-provider may need updates when it does.

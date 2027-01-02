@@ -16,7 +16,7 @@ const EVENTS = [
 
 type Seen = { headers: http.IncomingHttpHeaders; body: any };
 const seen: Seen[] = [];
-let mode: "ok" | "overloaded" | "bad" = "ok";
+let mode: "ok" | "overloaded" | "bad" | "cut-tool" = "ok";
 let upstream: http.Server;
 let proxy: Proxy;
 let key: string | undefined = "sk-test";
@@ -39,7 +39,13 @@ before(async () => {
         res.end();
         return;
       }
-      for (const e of EVENTS) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      const events = mode === "cut-tool" ? [
+        EVENTS[0],
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "probe", input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{}" } },
+        { type: "content_block_stop", index: 0 }, // EOF before message_delta.stop_reason
+      ] : EVENTS;
+      for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
       res.end();
     });
   });
@@ -106,6 +112,20 @@ test("mid-stream overloaded error is retryable before output", async () => {
   const stream = await client().chat.completions.create({ model: "claude-opus-5-5", messages: [{ role: "user", content: "hi" }], stream: true });
   await assert.rejects(async () => { for await (const _ of stream) { /* drain */ } },
     (err: any) => err.error?.retryable === true && err.error?.status === 529);
+});
+
+test("EOF after a tool block is a partial stream error, not a tool_calls finish", async () => {
+  mode = "cut-tool";
+  const stream = await client().chat.completions.create({ model: "m", messages: [{ role: "user", content: "hi" }], stream: true });
+  await assert.rejects(async () => {
+    for await (const chunk of stream) assert.ok(!chunk.choices[0]?.finish_reason);
+  }, (err: any) => err.error?.status === 502 && err.error.partial === true && err.error.retryable === false);
+});
+
+test("EOF after a tool block cannot produce an aggregated tool call", async () => {
+  mode = "cut-tool";
+  await assert.rejects(client().chat.completions.create({ model: "m", messages: [{ role: "user", content: "hi" }] }),
+    (err: any) => err.status === 502 && err.error?.retryable === false && /stop_reason/.test(err.message));
 });
 
 test("missing key and wrong secret are rejected", async () => {
